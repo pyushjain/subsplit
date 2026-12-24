@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     app_name: str = "Backend API"
     api_prefix: str = "/api"
     cors_origins: list[str] = ["http://localhost:3000"]
+    sarvam_api_key: str = ""
+    supabase_url: str = ""
+    supabase_service_key: str = ""
+    vault_master_key: str = ""
 
 
 @lru_cache
