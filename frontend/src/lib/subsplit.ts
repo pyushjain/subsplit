@@ -1,4 +1,10 @@
 export type Slug = "you" | "bobby" | "priya" | "arjun";
+export const names: Record<Slug, string> = {
+  you: "You",
+  bobby: "Bobby",
+  priya: "Priya",
+  arjun: "Arjun",
+};
 export type Agent = {
   id: string;
   slug: Slug;
@@ -11,6 +17,8 @@ export type Agent = {
 };
 export type Transaction = {
   id: string;
+  created_at: string;
+  requested_by_agent_id: string;
   merchant: string;
   payer_agent_id: string;
   discount_paise: number;
@@ -19,7 +27,7 @@ export type Transaction = {
   idempotency_key: string;
   status: "PENDING" | "PAID" | "FAILED";
 };
-type Split = {
+export type Split = {
   id: string;
   transaction_id: string;
   agent_id: string;
@@ -27,7 +35,7 @@ type Split = {
   is_payer: boolean;
   prism_verdict: "AUTO_APPROVED" | "FLAGGED" | "DISPUTED";
   prism_confidence: number | null;
-  prism_reason: string;
+  prism_reason: string | null;
   status: "PENDING" | "CONFIRMED" | "SETTLED";
 };
 export type Step = {
@@ -53,8 +61,9 @@ export type Result = {
   audio_base64: string | null;
   reason: string | null;
 };
-export type Submission =
-  { kind: "run"; prompt: string } | { kind: "voice" | "receipt"; file: File };
+export type Submission = (
+  { kind: "run"; prompt: string } | { kind: "voice" | "receipt"; file: File }
+) & { participants?: Slug[] };
 export type Job = { input: Submission; requester: Slug; key: string };
 export const price = (paise: number) =>
   "₹" +
@@ -146,9 +155,15 @@ export function run(id: string, job: Job) {
   };
   const path = "/" + id + "/orders/" + job.input.kind;
   if (job.input.kind === "run")
-    return api<Result>(path, "POST", { ...options, prompt: job.input.prompt });
+    return api<Result>(path, "POST", {
+      ...options,
+      prompt: job.input.prompt,
+      participant_slugs: job.input.participants,
+    });
   const form = new FormData();
   for (const [key, value] of Object.entries(options)) form.set(key, value);
+  for (const slug of job.input.participants ?? [])
+    form.append("participant_slugs", slug);
   form.set("file", job.input.file);
   return api<Result>(path, "POST", form);
 }

@@ -1,276 +1,436 @@
 import {
-  Activity,
   ArrowRight,
   Check,
-  CircleAlert,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  Plus,
   ReceiptText,
-  X,
+  Utensils,
 } from "lucide-react";
-import { useRef } from "react";
-import { Button } from "@/components/ui/button";
-import { Result, RoomState, Step, price } from "@/lib/subsplit";
+import { useState } from "react";
+import {
+  names,
+  price,
+  type Result,
+  type RoomState,
+  type Slug,
+  type Split,
+  type Step,
+  type Transaction,
+} from "@/lib/subsplit";
+import { Avatar } from "./common";
 
-function Trace({ events }: { events: Step[] }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+function merchant(tx: Transaction) {
+  return tx.merchant[0].toUpperCase() + tx.merchant.slice(1);
+}
+
+function date(tx: Transaction) {
+  return new Date(tx.created_at).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function status(splits: Split[]) {
+  const toReview = splits.filter((s) => s.status === "PENDING").length;
+  if (toReview) return toReview + " to review";
+  const unpaid = splits.filter(
+    (s) => !s.is_payer && s.status !== "SETTLED",
+  ).length;
+  return unpaid
+    ? unpaid + (unpaid === 1 ? " share due" : " shares due")
+    : "All settled";
+}
+
+export function Bills({
+  room,
+  split,
+  group,
+  select,
+}: {
+  room: RoomState;
+  split: () => void;
+  group: () => void;
+  select: (id: string) => void;
+}) {
+  const paid = room.transactions.filter((t) => t.status === "PAID").reverse();
+  const saved = paid.reduce((total, t) => total + t.discount_paise, 0);
+  const byBill = new Map<string, Split[]>();
+  for (const share of room.splits) {
+    const list = byBill.get(share.transaction_id) ?? [];
+    list.push(share);
+    byBill.set(share.transaction_id, list);
+  }
   return (
     <>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={!events.length}
-        onClick={() => dialog.current?.showModal()}
-      >
-        <Activity />
-        Agent trace ({events.length})
-      </Button>
-      <dialog
-        aria-label="Agent trace"
-        ref={dialog}
-        className="ml-auto h-dvh max-h-dvh w-[480px] max-w-full bg-white p-0 text-slate-900 backdrop:bg-slate-950/30"
-      >
-        <div className="sticky top-0 flex items-center justify-between border-b bg-white px-5 py-4">
-          <h2 className="font-semibold">Agent trace</h2>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Close"
-            onClick={() => dialog.current?.close()}
-          >
-            <X />
-          </Button>
+      <div className="flex items-center justify-between gap-3 mb-8">
+        <h2 className="section-title">My bills</h2>
+        <button className="pill primary compact" onClick={split}>
+          <Plus size={18} />
+          Split a bill
+        </button>
+      </div>
+      <div className="bills-grid">
+        <div>
+          {paid.length ? (
+            <ul className="divide-y divide-black/10">
+              {paid.map((tx) => {
+                const payer = room.agents.find(
+                  (a) => a.id === tx.payer_agent_id,
+                )!;
+                const shares = byBill.get(tx.id) ?? [];
+                return (
+                  <li key={tx.id}>
+                    <button
+                      className="history-row"
+                      onClick={() => select(tx.id)}
+                    >
+                      <span className="merchant-icon">
+                        <Utensils size={21} />
+                      </span>
+                      <span className="grow">
+                        <span className="block font-semibold">
+                          {merchant(tx)}
+                        </span>
+                        <span className="muted text-sm">
+                          {payer.display_name} paid{" "}
+                          <span className="bill-date">· {date(tx)}</span>
+                        </span>
+                      </span>
+                      <span className="text-right">
+                        <strong className="block font-semibold">
+                          {price(tx.net_paise)}
+                        </strong>
+                        <span className="muted text-sm">{status(shares)}</span>
+                      </span>
+                      <ChevronRight size={18} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="empty-bills">
+              <span className="icon-stack">
+                <ReceiptText size={32} />
+              </span>
+              <h3>No bills yet</h3>
+              <p className="muted text-sm max-w-65">
+                Your first split will show up here with everyone’s share and
+                payment status.
+              </p>
+            </div>
+          )}
         </div>
-        <ol className="divide-y px-5">
-          {events.map((step, i) => (
-            <li key={i} className="py-4 text-sm">
-              <div className="flex items-center gap-2">
-                <span className="text-slate-500">{step.step_order}.</span>
-                <strong
-                  className={
-                    step.event_type === "FALLBACK"
-                      ? "text-amber-700"
-                      : "text-teal-800"
-                  }
+        <aside className="balance-panel">
+          <button className="group-row" onClick={group}>
+            <span className="stack">
+              {room.agents.map((a) => (
+                <Avatar key={a.id} slug={a.slug} size={34} />
+              ))}
+            </span>
+            {room.room.name} <ChevronRight size={17} />
+          </button>
+          <h3>Who owes what</h3>
+          {paid.length > 1 && room.balances.length > 0 && (
+            <p className="muted text-sm my-2">
+              After offsetting what friends owe each other across all bills.
+            </p>
+          )}
+          {room.balances.length ? (
+            <ul>
+              {room.balances.map((b) => (
+                <li
+                  key={b.debtor + b.creditor}
+                  className="flex items-center gap-2 py-2 text-sm"
                 >
-                  {step.event_type}
-                </strong>
-                <span className="capitalize">{step.actor}</span>
-                <span className="ml-auto text-xs tabular-nums text-slate-500">
-                  {step.latency_ms} ms
-                </span>
-              </div>
-              <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-4 text-xs leading-5">
-                {Object.entries(step.payload).map(([k, v]) => (
-                  <div key={k} className="contents">
-                    <dt className="text-slate-500">{k}</dt>
-                    <dd className="break-words">{String(v ?? "—")}</dd>
-                  </div>
-                ))}
-              </dl>
-            </li>
-          ))}
-        </ol>
-      </dialog>
+                  <Avatar slug={b.debtor} size={28} />
+                  {names[b.debtor]} <ArrowRight size={15} aria-label="owes" />{" "}
+                  {names[b.creditor]}
+                  <strong className="ml-auto font-semibold">
+                    {price(b.amount_paise)}
+                  </strong>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm muted flex items-center gap-2 py-3">
+              <CircleCheck size={17} />
+              No outstanding balances.
+            </p>
+          )}
+          <div className="mt-5 pt-5 border-t border-black/10 flex items-center justify-between">
+            <span className="text-sm font-medium">Saved together</span>
+            <strong className="text-xl tracking-tight">{price(saved)}</strong>
+          </div>
+        </aside>
+      </div>
     </>
   );
 }
 
-export function Results({
+function Trace({ events }: { events: Step[] }) {
+  if (!events.length) return null;
+  return (
+    <details className="trace">
+      <summary className="flex items-center justify-between">
+        Technical details <ChevronDown size={16} />
+      </summary>
+      <ol className="divide-y divide-black/10">
+        {events.map((step) => (
+          <li key={step.step_order} className="py-3 text-xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <strong>{step.event_type}</strong>
+              <span>{names[step.actor]}</span>
+              <span className="ml-auto muted">{step.latency_ms} ms</span>
+            </div>
+            <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 leading-5">
+              {Object.entries(step.payload).map(([key, value]) => (
+                <div className="contents" key={key}>
+                  <dt className="muted">{key}</dt>
+                  <dd className="wrap-anywhere">{String(value ?? "—")}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function friendlyReason(reason: unknown) {
+  switch (reason) {
+    case "Above AP2 auto limit":
+      return "Over the auto-pay limit";
+    case "Above daily limit":
+      return "Over the daily limit";
+    case "Agent frozen":
+      return "Automatic approvals paused";
+    case "Card frozen":
+      return "Card frozen";
+    case "Blocked category":
+      return "Purchase category blocked";
+    case "Monthly card limit reached":
+      return "Monthly limit reached";
+    default:
+      return "Needs approval";
+  }
+}
+
+export function Declined({
+  result,
+  group,
+  edit,
+}: {
+  result: Result;
+  group: () => void;
+  edit: () => void;
+}) {
+  const reasons = result.agent_events.filter(
+    (e) => e.event_type === "FALLBACK",
+  );
+  return (
+    <>
+      <p className="muted text-[15px] mb-5">
+        None of the shared cards could cover this bill. No payment or split was
+        recorded.
+      </p>
+      {reasons.map(({ payload, step_order }) => {
+        const slug = payload.skipped as Slug;
+        return (
+          <div
+            className="flex items-center gap-2.5 text-sm py-2"
+            key={step_order}
+          >
+            <Avatar slug={slug} size={32} />
+            {names[slug]}
+            <span className="muted ml-auto text-right">
+              {friendlyReason(payload.reason)}
+            </span>
+          </div>
+        );
+      })}
+      <div className="flex gap-2 mt-6">
+        <button className="pill secondary flex-1 compact" onClick={group}>
+          Card settings
+        </button>
+        <button className="pill primary flex-1 compact" onClick={edit}>
+          Try again
+        </button>
+      </div>
+      <Trace events={result.agent_events} />
+    </>
+  );
+}
+
+export function BillDetails({
   room,
+  tx,
   result,
   busy,
   confirm,
-  select,
-  selected,
 }: {
   room: RoomState;
+  tx: Transaction;
   result: Result | null;
   busy: boolean;
-  confirm: (id: string, settle: boolean) => void;
-  selected: string;
-  select: (id: string) => void;
+  confirm: (id: string, settle: boolean) => Promise<boolean>;
 }) {
-  const paid = room.transactions.filter((t) => t.status === "PAID");
-  const tx = paid.find((t) => t.id === selected) ?? paid.at(-1);
-  const refused = result?.status === "REFUSED" && !selected;
-  const steps = refused
-    ? result.agent_events
-    : room.agent_events.filter((e) => e.transaction_id === tx?.id);
-  const name = (id: string) =>
-    room.agents.find((a) => a.id === id || a.slug === id)?.display_name;
-  const splits = room.splits.filter((s) => s.transaction_id === tx?.id);
+  const [review, setReview] = useState<Split | null>(null);
+  const memberIds = room.agents.map((a) => a.id);
+  const shares = room.splits
+    .filter((s) => s.transaction_id === tx.id)
+    .sort(
+      (a, b) => memberIds.indexOf(a.agent_id) - memberIds.indexOf(b.agent_id),
+    );
+  const payer = room.agents.find((a) => a.id === tx.payer_agent_id)!;
+  const payerName = payer.slug === "you" ? "you" : payer.display_name;
+  const events = room.agent_events.filter((e) => e.transaction_id === tx.id);
+  const skipped = events.filter((e) => e.event_type === "FALLBACK");
+  const reviewing = review && room.agents.find((a) => a.id === review.agent_id);
+  const settling = review?.status === "CONFIRMED";
   return (
-    <div className="grid items-start gap-5 lg:grid-cols-[2fr_1fr]">
-      <section className="panel min-w-0 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-semibold">Checkout</h2>
-          <div className="flex flex-wrap gap-2">
-            {(paid.length > 1 || (refused && paid.length > 0)) && (
-              <select
-                className="rounded-lg border px-2 text-sm"
-                aria-label="Order history"
-                value={refused ? "" : tx?.id}
-                onChange={(e) => select(e.target.value)}
-              >
-                {result?.status === "REFUSED" && (
-                  <option value="">Latest refusal</option>
-                )}
-                {paid.map((t, i) => (
-                  <option key={t.id} value={t.id}>
-                    #{i + 1} · {price(t.net_paise)}
-                  </option>
-                ))}
-              </select>
-            )}
-            <Trace events={steps} />
-          </div>
+    <>
+      <div className="receipt">
+        <div className="flex items-center justify-between gap-3">
+          <span className="font-semibold text-lg">{merchant(tx)}</span>
+          <span className="text-xs muted">{date(tx)} · Demo</span>
         </div>
-        {refused ? (
-          <div className="mt-4 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">
-            <p className="mb-2 flex items-center gap-2 font-semibold">
-              <CircleAlert size={16} />
-              Order declined
-            </p>
-            <p>{result.reason}</p>
-            {steps
-              .filter((e) => e.event_type === "FALLBACK")
-              .map((e) => (
-                <p key={e.step_order} className="mt-1">
-                  {name(String(e.payload.skipped))} · {e.payload.reason}
-                </p>
-              ))}
-          </div>
-        ) : tx ? (
-          <>
-            <div className="my-4 grid grid-cols-3 gap-3 rounded-xl bg-teal-950 p-4 text-white">
-              {[
-                ["Paid by", name(tx.payer_agent_id)],
-                ["Net paid", price(tx.net_paise)],
-                ["Saved", price(tx.discount_paise)],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <p className="text-xs text-teal-100">{label}</p>
-                  <p
-                    className={
-                      "mt-1 text-lg font-semibold sm:text-2xl " +
-                      (label === "Saved" ? "text-emerald-300" : "")
-                    }
-                  >
-                    {value}
-                  </p>
-                </div>
-              ))}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="text-xs text-slate-500">
-                  <tr>
-                    <th>Friend</th>
-                    <th>Share</th>
-                    <th>Prism decision</th>
-                    <th className="text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {splits.map((s) => (
-                    <tr key={s.id}>
-                      <td className="py-3 pr-2 font-medium">
-                        {name(s.agent_id)}
-                      </td>
-                      <td className="pr-2">{price(s.share_paise)}</td>
-                      <td
-                        title={s.prism_reason}
-                        className={
-                          "pr-2 text-xs " +
-                          (s.prism_verdict === "AUTO_APPROVED"
-                            ? "text-teal-800"
-                            : "text-amber-800")
-                        }
-                      >
-                        {s.prism_verdict.replace("_", " ")}{" "}
-                        <span className="text-slate-500">
-                          {s.prism_confidence === null
-                            ? "· Policy"
-                            : (s.prism_confidence * 100).toFixed(1) + "%"}
-                        </span>
-                      </td>
-                      <td className="text-right text-xs">
-                        {s.status === "SETTLED" ? (
-                          "Settled"
-                        ) : s.status === "CONFIRMED" && s.is_payer ? (
-                          <span className="inline-flex items-center gap-1">
-                            <Check size={14} />
-                            Payer
-                          </span>
-                        ) : (
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            disabled={busy}
-                            onClick={() =>
-                              confirm(s.id, s.status === "CONFIRMED")
-                            }
-                          >
-                            {s.status === "CONFIRMED" ? "Settle" : "Confirm"}
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {result?.transaction?.id === tx.id && result.audio_base64 && (
-              <audio
-                className="mt-3 h-10 w-full"
-                aria-label="Spoken confirmation"
-                controls
-                src={"data:audio/wav;base64," + result.audio_base64}
-              />
-            )}
-          </>
-        ) : (
-          <div className="grid justify-items-center gap-3 py-9 text-center text-sm text-slate-500">
-            <ReceiptText className="text-slate-400" size={28} />
-            Run an order to see the payer, savings and split.
-          </div>
-        )}
-      </section>
-      <aside className="panel p-5">
-        <h2 className="font-semibold">Net balances</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Across all orders in this room
-        </p>
-        <ul className="mt-3 divide-y">
-          {room.balances.map((b) => (
-            <li
-              key={b.debtor + b.creditor}
-              className="flex items-center gap-2 py-3 text-sm"
-            >
-              {name(b.debtor)}
-              <ArrowRight
-                size={15}
-                className="text-slate-400"
-                aria-label="owes"
-              />
-              {name(b.creditor)}
-              <strong className="ml-auto font-semibold">
-                {price(b.amount_paise)}
-              </strong>
-            </li>
-          ))}
-        </ul>
-        {!room.balances.length && (
-          <p className="mt-5 text-sm text-slate-500">
-            No outstanding balances.
-          </p>
-        )}
-        <div className="mt-5 flex justify-between border-t pt-4 text-sm">
-          <span>Total saved</span>
-          <strong className="text-teal-800">
-            {price(paid.reduce((sum, t) => sum + t.discount_paise, 0))}
+        <div className="flex justify-between my-3 text-sm">
+          <span>Original bill</span>
+          <span>{price(tx.gross_paise)}</span>
+        </div>
+        <div className="flex justify-between text-sm text-green-800">
+          <span>Card savings</span>
+          <span>−{price(tx.discount_paise)}</span>
+        </div>
+        <div className="flex justify-between items-center gap-2 border-t border-dashed border-black/20 pt-4 mt-4">
+          <span className="flex items-center gap-2 font-medium">
+            <Check size={18} />
+            {payer.display_name} paid
+          </span>
+          <strong className="text-2xl tracking-[-.04em]">
+            {price(tx.net_paise)}
           </strong>
         </div>
-      </aside>
-    </div>
+      </div>
+      <div className="mt-6 mb-2 flex justify-between items-center">
+        <h3 className="font-semibold">Everyone’s share</h3>
+        <span className="muted text-sm" aria-live="polite">
+          {status(shares)}
+        </span>
+      </div>
+      <ul className="divide-y divide-black/8">
+        {shares.map((share) => {
+          const person = room.agents.find((a) => a.id === share.agent_id)!;
+          const due =
+            share.status === "PENDING" ||
+            (!share.is_payer && share.status === "CONFIRMED");
+          return (
+            <li key={share.id} className="share-row">
+              <Avatar slug={person.slug} size={34} />
+              <span className="grow font-medium">{person.display_name}</span>
+              <span>{price(share.share_paise)}</span>
+              <span className="share-action">
+                {due ? (
+                  <button
+                    className="preset"
+                    disabled={busy}
+                    aria-label={
+                      (share.status === "PENDING"
+                        ? "Review share for "
+                        : "Mark paid back for ") + person.display_name
+                    }
+                    onClick={() => setReview(share)}
+                  >
+                    {share.status === "PENDING" ? "Review" : "Settle"}
+                  </button>
+                ) : (
+                  <span className="muted text-xs">
+                    {share.is_payer ? "Payer" : "Paid back"}
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {review && reviewing && (
+        <div
+          className="confirm-share"
+          role="group"
+          aria-label="Confirm share"
+          key={review.id}
+        >
+          <p>
+            {settling
+              ? `Did ${reviewing.slug === "you" ? "you" : reviewing.display_name} pay ${payerName} back ${price(review.share_paise)}?`
+              : `Confirm ${reviewing.slug === "you" ? "your" : reviewing.display_name + "’s"} share of ${price(review.share_paise)}?`}
+          </p>
+          <p className="muted text-xs mt-1">
+            {settling
+              ? "This updates your records. No money moves."
+              : friendlyReason(review.prism_reason) +
+                ". Confirming accepts the amount."}
+          </p>
+          <div className="flex gap-2 mt-3 justify-end">
+            <button
+              autoFocus
+              className="pill compact secondary"
+              disabled={busy}
+              onClick={() => setReview(null)}
+            >
+              Cancel
+            </button>
+            <button
+              className="pill compact primary"
+              disabled={busy}
+              onClick={async () => {
+                if (await confirm(review.id, settling)) setReview(null);
+              }}
+            >
+              {settling ? "Mark paid back" : "Confirm"}
+            </button>
+          </div>
+        </div>
+      )}
+      {result?.transaction?.id === tx.id && result.audio_base64 && (
+        <audio
+          className="mt-4 h-10 w-full"
+          aria-label="Spoken confirmation"
+          controls
+          src={"data:audio/wav;base64," + result.audio_base64}
+        />
+      )}
+      <details className="trace">
+        <summary className="flex items-center justify-between">
+          How we split this bill <ChevronDown size={16} />
+        </summary>
+        <div className="space-y-2 text-sm mt-2">
+          <p>
+            {payer.display_name} had the best available offer within the group’s
+            card limits.
+            {shares.length > 1 &&
+              ` After the discount, we split ${price(tx.net_paise)} equally among ${shares.length} people.`}
+          </p>
+          {shares.length > 1 && tx.net_paise % shares.length !== 0 && (
+            <p>
+              The extra paise went to the first shares so the total adds up
+              exactly.
+            </p>
+          )}
+          {skipped.map(({ payload, step_order }) => (
+            <p key={step_order}>
+              {names[payload.skipped as Slug]} ·{" "}
+              {friendlyReason(payload.reason)}
+            </p>
+          ))}
+        </div>
+        <Trace events={events} />
+      </details>
+    </>
   );
 }

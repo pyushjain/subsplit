@@ -1,160 +1,204 @@
 import {
   Check,
+  ChevronDown,
   CreditCard,
-  Snowflake,
   LockKeyhole,
   Pencil,
+  RotateCcw,
+  X,
 } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Agent, price } from "@/lib/subsplit";
+import { type Agent, price, type RoomState, type Slug } from "@/lib/subsplit";
+import { Alert, Avatar } from "./common";
 
-const colors = {
-  you: "bg-emerald-100 text-emerald-800",
-  bobby: "bg-amber-100 text-amber-900",
-  priya: "bg-violet-100 text-violet-800",
-  arjun: "bg-sky-100 text-sky-800",
+type Changes = Record<string, number | boolean>;
+type GroupProps = {
+  room: RoomState;
+  persona: Slug;
+  disabled: boolean;
+  patch: (id: string, changes: Changes) => Promise<boolean>;
+  reset: () => void;
+  busy: boolean;
 };
 
-export function AgentCard({
-  agent,
-  active,
+export function Group({
+  room,
+  persona,
   disabled,
   patch,
+  reset,
+  busy,
+}: GroupProps) {
+  const [expanded, expand] = useState<Slug | null>(persona);
+  return (
+    <>
+      <div className="flex justify-between items-center mb-3 gap-3">
+        <h3 className="font-medium">{room.room.name}</h3>
+        <span className="muted text-sm">{room.agents.length} people</span>
+      </div>
+      {disabled && !busy && (
+        <Alert>Finish your last split before changing card settings.</Alert>
+      )}
+      <div className="divide-y divide-black/10">
+        {room.agents.map((agent) => (
+          <AgentCard
+            key={agent.id}
+            agent={agent}
+            disabled={disabled}
+            open={expanded === agent.slug}
+            toggle={() => expand(expanded === agent.slug ? null : agent.slug)}
+            patch={(changes) => patch(agent.id, changes)}
+          />
+        ))}
+      </div>
+      <button
+        className="flex items-center text-sm gap-2 mt-6 muted hover:text-red-700"
+        onClick={reset}
+        disabled={busy}
+      >
+        <RotateCcw size={15} />
+        Reset group
+      </button>
+    </>
+  );
+}
+
+function AgentCard({
+  agent,
+  disabled,
+  patch,
+  open,
+  toggle,
 }: {
   agent: Agent;
-  active: boolean;
   disabled: boolean;
-  patch: (delta: Record<string, number | boolean>) => Promise<boolean>;
+  patch: (changes: Changes) => Promise<boolean>;
+  open: boolean;
+  toggle: () => void;
 }) {
   const [editing, edit] = useState(false);
   const mandate = agent.ap2_mandate;
   const perk = agent.perks[0];
-  const frozen = mandate.frozen || agent.is_frozen;
+  const status = agent.is_frozen
+    ? "Card frozen"
+    : mandate.frozen
+      ? "Auto-pay paused"
+      : (perk?.card_label ?? "Private card");
+  const language =
+    agent.language === "hi-IN"
+      ? "Hindi"
+      : agent.language === "te-IN"
+        ? "Telugu"
+        : "English";
   return (
-    <article className={"panel p-4 " + (active ? "ring-1 ring-teal-600" : "")}>
-      <div className="flex items-center gap-2.5">
-        <span
-          className={
-            "grid size-9 place-items-center rounded-full font-semibold " +
-            colors[agent.slug]
-          }
-        >
-          {agent.display_name[0]}
-        </span>
-        <div className="grow">
-          <h3 className="font-semibold">{agent.display_name}</h3>
-          <span className="text-xs text-slate-500">{agent.language}</span>
-        </div>
-        {frozen ? (
-          <span className="flex items-center gap-1 text-xs text-blue-700">
-            <Snowflake size={14} />
-            Frozen
+    <article>
+      <button
+        className="member-row"
+        aria-expanded={open}
+        onClick={() => {
+          toggle();
+          edit(false);
+        }}
+      >
+        <Avatar slug={agent.slug} size={44} />
+        <span className="grow">
+          <span className="font-semibold">{agent.display_name}</span>
+          <span className="block text-xs muted mt-0.5">
+            {status} · {language}
           </span>
-        ) : (
-          <button
-            type="button"
-            disabled={disabled}
-            className="text-xs font-medium text-teal-800 underline-offset-4 hover:underline"
-            title="Toggle card sharing"
-            onClick={() =>
-              patch({ is_shared_with_group: !agent.is_shared_with_group })
-            }
-          >
-            {agent.is_shared_with_group ? "Shared" : "Private"}
-          </button>
-        )}
-      </div>
-      <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2.5">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          {perk ? <CreditCard size={16} /> : <LockKeyhole size={16} />}
-          {perk?.card_label ?? "Private card"}
-        </div>
-        <div className="mt-1 text-xs text-slate-600">
-          {perk
-            ? price(perk.remaining_cap_paise) + " left this month"
-            : "Sharing disabled"}
-        </div>
-      </div>
-      <div className="my-2 flex min-h-9 items-center justify-between gap-1 text-sm">
-        <span className="text-slate-600">AP2 cap</span>
-        {editing ? (
-          <form
-            className="flex items-center gap-1"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const value = String(new FormData(e.currentTarget).get("cap"));
-              const [whole, part = ""] = value.split(".");
-              if (
-                await patch({
-                  max_auto_paise:
-                    Number(whole) * 100 + Number(part.padEnd(2, "0")),
-                })
-              )
-                edit(false);
-            }}
-          >
-            ₹
-            <input
-              aria-label={agent.display_name + " cap in rupees"}
-              name="cap"
-              required
-              autoFocus
-              inputMode="decimal"
-              pattern="[0-9]{1,8}([.][0-9]{1,2})?"
-              className="w-20 rounded border p-1"
-              defaultValue={mandate.max_auto_paise / 100}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") edit(false);
-              }}
-            />
-            <Button
+        </span>
+        <ChevronDown size={18} className={open ? "rotate-180" : ""} />
+      </button>
+      {open && (
+        <div className="settings">
+          <div className="flex items-center gap-2 font-medium">
+            {perk ? <CreditCard size={18} /> : <LockKeyhole size={17} />}
+            {perk
+              ? price(perk.remaining_cap_paise) + " left this month"
+              : "Private card"}
+          </div>
+          <div className="flex justify-between flex-wrap items-center gap-2 py-3">
+            <span>Auto-pay limit per bill</span>
+            {editing ? (
+              <form
+                className="flex items-center gap-1"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const value = Number(
+                    new FormData(e.currentTarget).get("limit"),
+                  );
+                  if (await patch({ max_auto_paise: Math.round(value * 100) }))
+                    edit(false);
+                }}
+              >
+                ₹
+                <input
+                  type="number"
+                  aria-label={agent.display_name + " auto-pay limit in rupees"}
+                  name="limit"
+                  required
+                  autoFocus
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  max="21474836.47"
+                  className="rounded-lg w-24 p-1.5 bg-white"
+                  defaultValue={mandate.max_auto_paise / 100}
+                />
+                <button
+                  className="icon-button small"
+                  disabled={disabled}
+                  aria-label="Save limit"
+                >
+                  <Check size={16} />
+                </button>
+                <button
+                  className="icon-button small"
+                  type="button"
+                  onClick={() => edit(false)}
+                  aria-label="Cancel edit"
+                >
+                  <X size={16} />
+                </button>
+              </form>
+            ) : (
+              <button
+                className="inline-flex gap-2 items-center font-semibold"
+                aria-label={"Edit " + agent.display_name + " limit"}
+                onClick={() => edit(true)}
+                disabled={disabled}
+              >
+                {price(mandate.max_auto_paise)} <Pencil size={14} />
+              </button>
+            )}
+          </div>
+          {[
+            {
+              key: "is_shared_with_group",
+              label: "Share card offers",
+              value: agent.is_shared_with_group,
+            },
+            { key: "is_frozen", label: "Freeze card", value: agent.is_frozen },
+            {
+              key: "frozen",
+              label: "Pause automatic approvals",
+              value: mandate.frozen,
+            },
+          ].map(({ key, label, value }) => (
+            <button
+              key={key}
+              role="switch"
+              className="switch"
               disabled={disabled}
-              type="submit"
-              size="icon-sm"
-              aria-label="Save cap"
+              aria-checked={value}
+              onClick={() => patch({ [key]: !value })}
             >
-              <Check />
-            </Button>
-          </form>
-        ) : (
-          <button
-            disabled={disabled}
-            className="flex items-center gap-1.5 font-semibold"
-            aria-label={"Edit " + agent.display_name + " cap"}
-            onClick={() => edit(true)}
-          >
-            {price(mandate.max_auto_paise)}
-            <Pencil className="text-slate-400" size={13} />
-          </button>
-        )}
-      </div>
-      <div className="grid grid-cols-2 gap-1.5">
-        {(["card", "agent"] as const).map((type) => {
-          const card = type === "card";
-          const frozen = card ? agent.is_frozen : mandate.frozen;
-          return (
-            <Button
-              size="sm"
-              key={type}
-              variant="outline"
-              disabled={disabled}
-              aria-pressed={frozen}
-              className={
-                "px-1 text-xs " +
-                (frozen
-                  ? "border-blue-300 bg-blue-50 text-blue-800"
-                  : "text-slate-600")
-              }
-              onClick={() =>
-                patch({ [card ? "is_frozen" : "frozen"]: !frozen })
-              }
-            >
-              {frozen ? "Unfreeze" : "Freeze"} {type}
-            </Button>
-          );
-        })}
-      </div>
+              {label}
+              <span aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      )}
     </article>
   );
 }
