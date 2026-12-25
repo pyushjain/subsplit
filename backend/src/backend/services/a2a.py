@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from backend.models.schemas import Agent, Category, Input, Paise, Slug
 from backend.services import sarvam
-from backend.services.mcp_client import CommerceMCPAdapter
+from backend.services.mcp_client import StdioCommerce
 from backend.services.store import Store
 from backend.services.vault import Vault
 
@@ -29,6 +29,7 @@ class Target(Input):
 class Verify(Target):
     share_paise: Paise
     category: Category = "food"
+    categories: tuple[Category, ...] = ()
 
 
 class Delegate(Target):
@@ -36,6 +37,7 @@ class Delegate(Target):
     discount_paise: Paise
     category: Category
     card_code: str
+    categories: tuple[Category, ...] = ()
 
 
 class MoneyAgent:
@@ -45,18 +47,26 @@ class MoneyAgent:
         self.spent_today = spent_today
         self.store = store
 
+    def category(self, request):
+        return next(
+            (
+                c
+                for c in request.categories
+                if c in self.profile.ap2_mandate.blocked_categories
+            ),
+            request.category,
+        )
+
     def verify_split(self, request: Verify) -> sarvam.Decision:
         return sarvam.decide(
             request.share_paise,
-            request.category,
+            self.category(request),
             self.profile.ap2_mandate,
             purpose="split",
             spent_today=self.spent_today,
         )
 
-    def delegate_checkout(
-        self, request: Delegate, reserve: Callable, adapter: CommerceMCPAdapter
-    ) -> dict:
+    def card_block(self, request):
         profile = self.profile
         card = self.card
         amount = request.gross_paise - request.discount_paise
@@ -70,9 +80,26 @@ class MoneyAgent:
             or amount > profile.perks[0].remaining_cap_paise
         ):
             block = "Monthly card limit reached"
+        return block
+
+    def policy_block(self, request):
+        return sarvam.policy_block(
+            request.gross_paise - request.discount_paise,
+            self.category(request),
+            self.profile.ap2_mandate,
+            self.spent_today,
+            self.card_block(request),
+        )
+
+    def delegate_checkout(
+        self, request: Delegate, reserve: Callable, adapter: StdioCommerce
+    ) -> dict:
+        profile = self.profile
+        amount = request.gross_paise - request.discount_paise
+        block = self.card_block(request)
         decision = sarvam.decide(
             amount,
-            request.category,
+            self.category(request),
             profile.ap2_mandate,
             purpose="checkout",
             spent_today=self.spent_today,
@@ -86,14 +113,29 @@ class MoneyAgent:
             result["latency_ms"] = sarvam.elapsed(start)
         return result
 
-    def checkout(self, tx: dict, adapter: CommerceMCPAdapter) -> str:
+    def checkout(self, tx: dict, adapter: StdioCommerce) -> str:
         scope = f"{tx['room_id']}:{tx['id']}:{tx['merchant']}:{tx['net_paise']}"
         token = Vault().authorize(
             self.store, str(self.profile.id), self.card["id"], scope
         )
+        purchase = tx.get("purchase")
+        details = {}
+        if purchase:
+            details = {
+                "category": purchase["category"],
+                "coupon": purchase["coupon"],
+                "items": [
+                    {key: item[key] for key in ("sku", "quantity", "seats")}
+                    for item in purchase["items"]
+                ],
+            }
         receipt = asyncio.run(
             adapter.sandbox_checkout(
-                tx["gross_paise"], tx["discount_paise"], self.card["card_code"], token
+                tx["gross_paise"],
+                tx["discount_paise"],
+                self.card["card_code"],
+                token,
+                **details,
             )
         )
         return receipt.receipt_ref

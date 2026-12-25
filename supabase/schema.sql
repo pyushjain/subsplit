@@ -3,6 +3,7 @@ create extension if not exists "pgcrypto";
 create table rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null default 'Hyderabad Squad',
+  marketplace jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
 
@@ -15,7 +16,7 @@ create table agents (
   ap2_mandate jsonb not null default '{
     "max_auto_paise": 250000,
     "daily_cap_paise": 500000,
-    "blocked_categories": ["alcohol"],
+    "blocked_categories": ["alcohol", "tobacco"],
     "frozen": false
   }'::jsonb,
   created_at timestamptz not null default now(),
@@ -47,6 +48,7 @@ create table transactions (
   discount_paise integer not null default 0 check (discount_paise >= 0),
   net_paise integer not null check (net_paise >= 0),
   offer_applied text,
+  purchase jsonb,
   receipt_ref text,
   idempotency_key text not null,
   status text not null default 'PAID' check (status in ('PENDING', 'PAID', 'FAILED')),

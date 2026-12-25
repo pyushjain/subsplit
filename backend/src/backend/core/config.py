@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_service_key: str = ""
     vault_master_key: str = ""
+    mcp_local_bridge: str = ""
 
 
 @lru_cache

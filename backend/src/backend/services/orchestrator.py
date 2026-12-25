@@ -12,20 +12,24 @@ from zoneinfo import ZoneInfo
 from backend.models.schemas import (
     SLUGS,
     Agent,
+    Comparison,
     Event,
     Mandate,
     MandatePatch,
     Order,
     OrderResult,
+    Preview,
+    Purchase,
     Room,
     RoomState,
     Slug,
     Split,
     Transaction,
 )
-from backend.services import ledger, sarvam
+from backend.services import ledger, sarvam, shopping
 from backend.services.a2a import Delegate, Mesh, MoneyAgent, Target, Verify
-from backend.services.mcp_client import commerce_for
+from backend.services.marketplace import Marketplace
+from backend.services.mcp_client import CommerceError, commerce_for, registry
 from backend.services.store import CARD_FIELDS, Conflict, NotFound, Store, one
 from backend.services.vault import Vault
 
@@ -218,7 +222,11 @@ class Pipeline:
         self.requester = order.requested_by_slug
         self.target = target
         self.upload = upload
-        fingerprint = order.model_dump_json(exclude={"include_audio"})
+        exclude = {"include_audio"}
+        # Preserve idempotency keys for pre-marketplace submissions.
+        if not order.items and order.merchant is None and order.max_net_paise is None:
+            exclude.update(("items", "merchant", "max_net_paise"))
+        fingerprint = order.model_dump_json(exclude=exclude)
         if upload:
             fingerprint += hashlib.sha256(upload.data).hexdigest()
         self.tx_id = str(uuid5(UUID(room), f"{target}:{fingerprint}"))
@@ -270,27 +278,130 @@ class Pipeline:
                     service_charge_paise=bill.service_charge_paise,
                 )
                 prompt = f"{bill.merchant} ₹{rupees(bill.gross_paise)} for all 4"
-        parsed = sarvam.parse_order(prompt, self.requester)
-        intent = parsed.intent
-        if bill:
-            intent.merchant = bill.merchant
-            intent.gross_paise = bill.gross_paise
-            intent.item_notes = bill.line_items
-            if sarvam.ALCOHOL.search(" ".join(bill.line_items)):
-                intent.category = "alcohol"
-        if self.order.participant_slugs:
-            intent.participant_slugs = self.order.participant_slugs
+        market = Marketplace(self.store, self.room)
+        start = time.perf_counter()
+        self.unavailable = []
+        if self.order.items or not bill and shopping.catalog_request(prompt):
+            baskets, self.people, self.unavailable = asyncio.run(
+                shopping.baskets(market, self.order, prompt)
+            )
+            source = "catalog"
+        else:
+            if self.order.merchant:
+                prompt = self.order.merchant + " " + prompt
+            parsed = sarvam.parse_order(prompt, self.requester)
+            intent = parsed.intent
+            source = parsed.source
+            merchant = self.order.merchant or intent.merchant
+            self.people = self.order.participant_slugs or intent.participant_slugs
+            if bill:
+                merchant = sarvam.MERCHANTS.get(bill.merchant, bill.merchant)
+                intent.gross_paise = bill.gross_paise
+                intent.category = (
+                    sarvam.restricted(" ".join(bill.line_items)) or intent.category
+                )
+            if merchant == "best":
+                merchants = [
+                    k for k in ("zomato", "swiggy") if k not in market.disabled
+                ]
+                if not merchants:
+                    raise sarvam.InputError("Enable a food merchant in Marketplace.")
+            else:
+                market.require(merchant)
+                if merchant not in registry():
+                    raise sarvam.InputError("Choose a local merchant for checkout.")
+                merchants = [merchant]
+            baskets = [
+                shopping.Basket(m, intent.category, intent.gross_paise, [])
+                for m in merchants
+            ]
         self.log(
             self.requester,
             "INTENT",
-            parsed.latency_ms,
-            source=parsed.source,
-            merchant=intent.merchant,
-            gross_paise=intent.gross_paise,
-            category=intent.category,
-            participants=",".join(intent.participant_slugs),
+            sarvam.elapsed(start),
+            source=source,
+            merchant=baskets[0].merchant if len(baskets) == 1 else "best",
+            gross_paise=baskets[0].gross,
+            category=baskets[0].category,
+            participants=",".join(self.people),
         )
-        return intent
+        return baskets
+
+    async def quotes(self, baskets):
+        async def fetch(basket):
+            start = time.perf_counter()
+            adapter = commerce_for(basket.merchant)
+            try:
+                quote = await adapter.quote(basket.gross, basket.category, basket.items)
+            except CommerceError:
+                self.unavailable.append(basket.merchant)
+                self.log(
+                    self.requester,
+                    "MERCHANT_UNAVAILABLE",
+                    sarvam.elapsed(start),
+                    merchant=basket.merchant,
+                )
+                return None
+            self.log(
+                self.requester,
+                "GET_OFFERS",
+                sarvam.elapsed(start),
+                merchant=basket.merchant,
+                count=len(quote.offers),
+                gross_paise=basket.gross,
+            )
+            return basket, quote
+
+        results = await asyncio.gather(*(fetch(b) for b in baskets))
+        if not any(results):
+            raise CommerceError("No merchant could quote this order.")
+        return [r for r in results if r]
+
+    def plan(self):
+        quotes = asyncio.run(self.quotes(self.parse()))
+        candidates = []
+        for slug, reply, latency in self.mesh.fanout(
+            "query_perks", [Target(slug=s) for s in SLUGS]
+        ):
+            self.log(slug, "QUERY_PERKS", latency, count=len(reply["perks"]))
+            for perk in reply["perks"]:
+                code = perk["card_code"]
+                for basket, quote in quotes:
+                    if code not in quote.offers or self.target not in (None, slug):
+                        continue
+                    request = Delegate(
+                        slug=slug,
+                        category=basket.category,
+                        categories=[line.category for line in basket.lines],
+                        card_code=code,
+                        gross_paise=basket.gross,
+                        discount_paise=quote.offers[code],
+                    )
+                    option = Comparison(
+                        merchant=basket.merchant,
+                        payer=slug,
+                        card_label=perk["card_label"],
+                        coupon=quote.coupons[code],
+                        gross_paise=basket.gross,
+                        discount_paise=request.discount_paise,
+                        net_paise=basket.gross - request.discount_paise,
+                        blocked=self.mesh.agents[slug].policy_block(request),
+                    )
+                    candidates.append((option, request, basket))
+        candidates.sort(key=lambda entry: entry[0].net_paise)
+        self.comparisons = [c[0] for c in candidates]
+        return candidates
+
+    def preview(self):
+        choices = self.plan()
+        best = next(((c, b) for c, _, b in choices if not c.blocked), None)
+        return Preview(
+            participants=self.people,
+            shares=ledger.split_paise(best[0].net_paise, self.people) if best else {},
+            items=best[1].lines if best else (choices[0][2].lines if choices else []),
+            comparisons=self.comparisons,
+            unavailable=self.unavailable,
+        )
 
     def reserve(self, agent: MoneyAgent, request: Delegate, decision: sarvam.Decision):
         self.log(
@@ -302,7 +413,13 @@ class Pipeline:
         tx = {
             "id": self.tx_id,
             "room_id": self.room,
-            "merchant": self.intent.merchant,
+            "merchant": self.choice.merchant,
+            "purchase": Purchase(
+                category=request.category,
+                items=self.basket.lines,
+                coupon=self.choice.coupon,
+                comparisons=self.comparisons,
+            ).model_dump(mode="json"),
             "requested_by_agent_id": str(self.mesh.agents[self.requester].profile.id),
             "payer_agent_id": str(agent.profile.id),
             "payer_card_id": agent.card["id"],
@@ -320,6 +437,9 @@ class Pipeline:
             "RESERVED",
             sarvam.elapsed(start),
             cap_before=agent.card["cap_used_paise"],
+            merchant=self.choice.merchant,
+            coupon=self.choice.coupon,
+            discount_paise=request.discount_paise,
         )
         self.save_events(True)
         self.tx = tx
@@ -345,35 +465,23 @@ class Pipeline:
             raise Conflict(
                 "Finish the pending order with its original key before ordering again."
             )
-        self.intent = intent = self.parse()
-        adapter = commerce_for(intent.merchant)
-        start = time.perf_counter()
-        offers = asyncio.run(adapter.get_offers(intent.gross_paise))
-        self.log(self.requester, "GET_OFFERS", sarvam.elapsed(start), count=len(offers))
-        candidates = []
-        for slug, reply, latency in self.mesh.fanout(
-            "query_perks", [Target(slug=s) for s in SLUGS]
-        ):
-            self.log(slug, "QUERY_PERKS", latency, count=len(reply["perks"]))
-            for perk in reply["perks"]:
-                code = perk["card_code"]
-                if code in offers and self.target in (None, slug):
-                    candidates.append(
-                        Delegate(
-                            slug=slug,
-                            category=intent.category,
-                            card_code=code,
-                            gross_paise=intent.gross_paise,
-                            discount_paise=offers[code],
-                        )
-                    )
-        for request in sorted(candidates, key=lambda r: -r.discount_paise):
+        for choice, request, basket in self.plan():
+            self.choice, self.basket = choice, basket
+            if (
+                self.order.max_net_paise is not None
+                and self.choice.net_paise > self.order.max_net_paise
+            ):
+                raise sarvam.InputError(
+                    "The best available price changed. Preview the order again."
+                )
+            adapter = commerce_for(self.choice.merchant)
             start = time.perf_counter()
             reply = self.mesh.call(
                 "delegate_checkout", request, reserve=self.reserve, adapter=adapter
             )
             decision = sarvam.Decision.model_validate(reply["decision"])
             if decision.verdict != "AUTO_APPROVED":
+                self.choice.blocked = decision.reason
                 self.log(
                     request.slug,
                     "DELEGATE_CHECKOUT",
@@ -385,6 +493,7 @@ class Pipeline:
                     "FALLBACK",
                     sarvam.elapsed(start),
                     skipped=request.slug,
+                    merchant=self.choice.merchant,
                     reason=decision.reason,
                 )
                 continue
@@ -434,7 +543,15 @@ class Pipeline:
             )
             splits = []
             requests = [
-                Verify(slug=s, category=plan["category"], share_paise=amount)
+                Verify(
+                    slug=s,
+                    category=plan["category"],
+                    share_paise=amount,
+                    categories=[
+                        line["category"]
+                        for line in (tx.get("purchase") or {}).get("items", [])
+                    ],
+                )
                 for s, amount in shares.items()
             ]
             for slug, verdict, ms in self.mesh.fanout("verify_split", requests):
@@ -486,6 +603,17 @@ class Pipeline:
             a.display_name for a in current.agents if a.id == tx.payer_agent_id
         )
         summary = f"{payer} paid {rupees(tx.net_paise)} rupees on {tx.merchant.title()}, saving {rupees(tx.discount_paise)} rupees."
+        if tx.purchase:
+            alternative = next(
+                (
+                    c
+                    for c in tx.purchase.comparisons
+                    if not c.blocked and c.merchant != tx.merchant
+                ),
+                None,
+            )
+            if alternative and alternative.net_paise > tx.net_paise:
+                summary += f" That is {rupees(alternative.net_paise - tx.net_paise)} rupees cheaper than {alternative.merchant.title()}."
         audio = None
         if self.order.include_audio:
             audio = sarvam.speak(

@@ -98,6 +98,36 @@ ALCOHOL = re.compile(
 )
 
 
+TOBACCO = re.compile(
+    r"\b(tobacco|cigarettes?|cigars?|nicotine|vapes?)\b", re.IGNORECASE
+)
+MERCHANTS = {
+    "zomato": "zomato",
+    "swiggy": "swiggy",
+    "dineout": "swiggy",
+    "blinkit": "blinkit",
+    "instamart": "blinkit",
+    "district": "district",
+    "bookmyshow": "district",
+    "uber": "travel",
+    "makemytrip": "travel",
+    "travel": "travel",
+}
+
+
+def named_merchant(prompt):
+    match = re.search(r"\b(" + "|".join(MERCHANTS) + r")\b", prompt, re.IGNORECASE)
+    return MERCHANTS[match[0].lower()] if match else None
+
+
+def restricted(text):
+    if ALCOHOL.search(text):
+        return "alcohol"
+    if TOBACCO.search(text):
+        return "tobacco"
+    return None
+
+
 class InputError(ValueError):
     """User-visible, sanitized input error."""
 
@@ -125,7 +155,7 @@ def elapsed(start: float) -> int:
     return round((time.perf_counter() - start) * 1000)
 
 
-def _amount(text: str) -> int:
+def explicit_amount(text: str) -> int:
     matches = list(AMOUNT.finditer(text))
     tagged = [m for m in matches if re.search(r"₹|rs|inr", m[0], re.IGNORECASE)]
     if len(tagged or matches) != 1:
@@ -171,7 +201,7 @@ def parse_order(prompt: str, requester: Slug = "you") -> Parsed:
         intent = Intent.model_validate_json(reply.choices[0].message.content)
     except SDK_ERRORS:
         intent = None
-    known = re.search(r"\b(zomato|swiggy|blinkit|district)\b", prompt, re.IGNORECASE)
+    known = named_merchant(prompt)
     names = [s for s in SLUGS if re.search(rf"\b{s}\b", prompt, re.IGNORECASE)]
     if re.search(r"\b(me|myself)\b", prompt, re.IGNORECASE) and requester not in names:
         names.append(requester)
@@ -184,13 +214,26 @@ def parse_order(prompt: str, requester: Slug = "you") -> Parsed:
         prompt,
         flags=re.IGNORECASE,
     )
-    amount = _amount(money_text)
+    amount = explicit_amount(money_text)
+    if not known and re.search(
+        r"\b(order|best|food|biryani|pizza|dinner|lunch|meal|dining|delivery|marketplace)\b",
+        prompt,
+        re.IGNORECASE,
+    ):
+        known = "best"
     if not intent and not known:
         raise InputError("Name a supported merchant, e.g. Zomato.")
-    merchant = known[0].lower() if known else intent.merchant
+    merchant = known or intent.merchant
     category = intent.category if intent else "food"
-    if ALCOHOL.search(prompt):
-        category = "alcohol"
+    if re.search(r"\b(dining|dineout|table|gold)\b", prompt, re.IGNORECASE):
+        category = "dining"
+    elif merchant in {"best", "zomato", "swiggy"}:
+        category = "food"
+    elif merchant in {"blinkit", "district", "travel"}:
+        category = {"blinkit": "grocery", "district": "movie", "travel": "cab"}[
+            merchant
+        ]
+    category = restricted(prompt) or category
     result = Intent(
         merchant=merchant,
         gross_paise=amount,
@@ -200,6 +243,19 @@ def parse_order(prompt: str, requester: Slug = "you") -> Parsed:
         item_notes=intent.item_notes if intent else [],
     )
     return Parsed(result, SARVAM_MODEL if intent else "regex", elapsed(start))
+
+
+def policy_block(amount, category, mandate, spent_today, card_block=None):
+    violation = card_block
+    if mandate.frozen:
+        violation = "Agent frozen"
+    elif category.lower() in mandate.blocked_categories:
+        violation = "Blocked category"
+    elif amount > mandate.max_auto_paise:
+        violation = "Above AP2 auto limit"
+    elif amount + spent_today > mandate.daily_cap_paise:
+        violation = "Above daily limit"
+    return violation
 
 
 def decide(
@@ -212,15 +268,7 @@ def decide(
     card_block: str | None = None,
 ) -> Decision:
     start = time.perf_counter()
-    violation = card_block
-    if mandate.frozen:
-        violation = "Agent frozen"
-    elif category.lower() in mandate.blocked_categories:
-        violation = "Blocked category"
-    elif amount > mandate.max_auto_paise:
-        violation = "Above AP2 auto limit"
-    elif amount + spent_today > mandate.daily_cap_paise:
-        violation = "Above daily limit"
+    violation = policy_block(amount, category, mandate, spent_today, card_block)
     try:
         response = get_sarvam().decisions.create(
             model="sarvam-prism",

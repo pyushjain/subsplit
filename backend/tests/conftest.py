@@ -9,7 +9,7 @@ import pytest
 
 from backend.services import orchestrator as core
 from backend.services import sarvam, vault
-from backend.services.mcp_client import Receipt
+from backend.services.mcp_client import Quote, Receipt
 
 
 class MemoryStore:
@@ -100,8 +100,12 @@ class Merchant:
             )
         }
 
+    async def quote(self, gross_paise, category, items):
+        offers = await self.get_offers(gross_paise)
+        return Quote(offers=offers, coupons=dict.fromkeys(offers, "TEST"))
+
     async def sandbox_checkout(
-        self, gross_paise, discount_paise, card_code, vault_token
+        self, gross_paise, discount_paise, card_code, vault_token, **kwargs
     ):
         self.checkouts.append((card_code, vault_token))
         return Receipt(net_paise=gross_paise - discount_paise, receipt_ref="ZOM-123")

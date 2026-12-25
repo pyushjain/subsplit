@@ -35,7 +35,7 @@ class Input(BaseModel):
 class Mandate(Input):
     max_auto_paise: Paise
     daily_cap_paise: Paise = 500000
-    blocked_categories: list[Category] = ["alcohol"]
+    blocked_categories: list[Category] = ["alcohol", "tobacco"]
     frozen: bool = False
 
 
@@ -109,8 +109,68 @@ class OrderOptions(Input):
         return self
 
 
+Merchant = Literal["zomato", "swiggy", "blinkit", "district", "travel"]
+Sku = Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{1,60}$")]
+
+
+class Selection(Input):
+    sku: Sku
+    quantity: int = Field(strict=True, ge=1, le=999)
+    seats: list[Annotated[str, StringConstraints(pattern=r"^[A-Z][0-9]{1,2}$")]] = (
+        Field(default_factory=list, max_length=40)
+    )
+
+
+class Line(Selection):
+    name: str
+    detail: str
+    category: Category
+    price_paise: PositivePaise
+
+    def selection(self):
+        return self.model_dump(include={"sku", "quantity", "seats"})
+
+
+class Comparison(BaseModel):
+    merchant: Merchant
+    payer: Slug
+    card_label: str
+    coupon: str
+    gross_paise: PositivePaise
+    discount_paise: Paise
+    net_paise: Paise
+    blocked: str | None = None
+
+
+class Purchase(BaseModel):
+    category: Category
+    items: list[Line]
+    coupon: str
+    comparisons: list[Comparison]
+
+
+class Preview(BaseModel):
+    participants: list[Slug]
+    shares: dict[Slug, Paise]
+    items: list[Line]
+    comparisons: list[Comparison]
+    unavailable: list[str]
+
+
 class Order(OrderOptions):
     prompt: str = Field(min_length=1, max_length=4000)
+    merchant: Merchant | Literal["best"] | None = None
+    items: list[Selection] = Field(default_factory=list, max_length=30)
+    max_net_paise: Paise | None = None
+
+    @model_validator(mode="after")
+    def cart(self) -> Self:
+        if self.items and (
+            not self.merchant
+            or len({item.sku for item in self.items}) != len(self.items)
+        ):
+            raise ValueError("Provide a merchant and one entry per product")
+        return self
 
 
 class Transaction(BaseModel):
@@ -122,6 +182,7 @@ class Transaction(BaseModel):
     gross_paise: PositivePaise
     discount_paise: Paise
     net_paise: Paise
+    purchase: Purchase | None = None
     offer_applied: str | None
     receipt_ref: str | None
     idempotency_key: Key
@@ -173,6 +234,8 @@ class Event(BaseModel):
             "skipped",
             "cap_before",
             "net_paise",
+            "coupon",
+            "discount_paise",
             "share_paise",
             "items",
             "service_charge_paise",
