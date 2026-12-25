@@ -93,7 +93,8 @@ AMOUNT = re.compile(
     re.IGNORECASE,
 )
 ALCOHOL = re.compile(
-    r"\b(alcohol|wine|beer|vodka|whisk[e]?y|liquor|rum)\b|शराब|मदिरा|మద్యం", re.IGNORECASE
+    r"\b(alcohol|wine|beer|vodka|whisk[e]?y|liquor|rum)\b|शराब|मदिरा|మద్యం",
+    re.IGNORECASE,
 )
 
 
@@ -127,7 +128,7 @@ def elapsed(start: float) -> int:
 def _amount(text: str) -> int:
     matches = list(AMOUNT.finditer(text))
     tagged = [m for m in matches if re.search(r"₹|rs|inr", m[0], re.IGNORECASE)]
-    if len(tagged) > 1 or not matches:
+    if len(tagged or matches) != 1:
         raise InputError("Give one total, e.g. Zomato ₹2,000 for all 4.")
     match = (tagged or matches)[0]
     amount = int(match[1].replace(",", "")) * 100 + int((match[2] or "").ljust(2, "0"))
@@ -177,7 +178,10 @@ def parse_order(prompt: str, requester: Slug = "you") -> Parsed:
         names = list(SLUGS)
     # Ground the price in explicit digits. Do not turn the group size into a bill.
     money_text = re.sub(
-        r"\b(?:all|for)\s+\d+\s*(?:people|friends)?\s*[.!]?$", "", prompt, flags=re.IGNORECASE
+        r"\b(?:all|for)\s+[1-4]\s*(?:people|friends)?\s*[.!]?$",
+        "",
+        prompt,
+        flags=re.IGNORECASE,
     )
     amount = _amount(money_text)
     if not intent and not known:

@@ -62,3 +62,9 @@ class Vault:
                 ),
             )
         ]
+
+    def authorize(self, store, agent_id: str, card_id: str, scope: str) -> str:
+        from backend.services.store import one
+
+        card = one(store, "vault_cards", id=card_id, agent_id=agent_id)
+        return self.checkout_token(card, agent_id, scope)
