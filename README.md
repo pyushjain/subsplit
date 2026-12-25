@@ -19,7 +19,7 @@ The backend finds the merchant programs in the adjacent [mcp directory](mcp/).
 2. Supply the backend settings below through the process environment or a
    private `backend/.env`. Generate a persistent master key with
    `openssl rand -hex 32`. Keep both keys and the master key out of Git.
-3. Start the API and web console in separate terminals from the repo root.
+3. Start the API and web app in separate terminals from the repo root.
 
 | Setting | Purpose |
 | --- | --- |
@@ -28,7 +28,7 @@ The backend finds the merchant programs in the adjacent [mcp directory](mcp/).
 | `VAULT_MASTER_KEY` | Persistent high-entropy key for the vaults |
 | `SARVAM_API_KEY` | Enables all live Sarvam features |
 | `CORS_ORIGINS` | JSON array, default `["http://localhost:3000"]` |
-| `API_PREFIX` | Keep the default `/api` for this console |
+| `API_PREFIX` | Keep the default `/api` for this app |
 | `NEXT_PUBLIC_API_URL` | Frontend origin of the API, default `http://localhost:8000`, without `/api` |
 
 Start the API with one worker.
@@ -39,8 +39,8 @@ uv sync --locked
 uv run backend
 ```
 
-Start the console. Set the public API origin before building or starting Next.js.
-The existing Geist font setup downloads fonts during a cold build.
+Start the web app. Set the public API origin before building or starting Next.js.
+The app serves its illustrations and Geist font locally.
 
 ```bash
 cd frontend
@@ -48,9 +48,12 @@ npm ci
 npm run dev
 ```
 
-Open [the console](http://localhost:3000). It creates a room and stores its UUID
-in local storage. **Order as** selects the requester and spoken language.
-**Reset room** deletes that room, including its orders, vaults and history.
+Open [SubSplit](http://localhost:3000). It creates a group and stores the room
+UUID in local storage. The profile menu selects the requester and spoken language.
+Choose **Split a bill**, enter the total and tap the friends who are sharing.
+**My bills** shows receipts, savings and balances. Open a bill to review a share
+or mark it paid back. **My group** holds card settings and spending limits.
+**Reset group** deletes the room, including its orders, vaults and history.
 The [OpenAPI UI](http://localhost:8000/docs) describes the REST endpoints.
 `GET /healthz` checks liveness. `GET /api/health/stack` calls Supabase and Sarvam.
 
@@ -67,20 +70,22 @@ Start each independent example in a new room. Live Prism decisions can vary.
 
 - **Zomato ₹2,000 for all 4** gives Bobby a ₹300 discount. The group pays
   ₹1,700, with four shares of ₹425. Each other friend owes Bobby ₹425.
-- **Fallback** works with Bobby frozen. Priya's ₹1,800 net exceeds her default
-  limit, so You are next at ₹1,900. To see Priya win, edit her AP2 cap to
-  ₹1,800 before running the order. Inspect the FALLBACK steps in Agent trace.
+- **Fallback** works with Bobby's card frozen. Priya's ₹1,800 net exceeds her
+  default limit, so You are next at ₹1,900. To see Priya win, set her auto-pay
+  limit to ₹1,800 in **My group** before splitting the bill. On the receipt,
+  expand **How we split this bill** and then **Technical details** to see the
+  FALLBACK steps.
 - **Zomato ₹3,400 for all 4** exceeds every default mandate. The refusal
   includes the reasons. No checkout or split is recorded.
 - **Zomato ₹1,200 for You, Bobby, Priya** divides evenly into three ₹340 shares.
   Try **₹1,200.01** for shares of ₹340.01, ₹340 and ₹340.
-- **Record** sends a short microphone clip when stopped. Use localhost or HTTPS.
-  **Upload bill** accepts JPEG, PNG, WebP and PDF. Both actions run the order
-  immediately. Upload only synthetic data suitable for sending to Sarvam.
+- **Voice** records a short microphone clip on localhost or HTTPS.
+  **Upload** accepts JPEG, PNG, WebP and PDF. Choose **Split bill** to submit
+  the recording or receipt. Use only synthetic data suitable for sending to Sarvam.
 
 ## Architecture
 
-1. The [Next.js console](frontend/src/app/page.tsx) sends text or multipart
+1. The [Next.js app](frontend/src/app/page.tsx) sends text or multipart
    input to [FastAPI](backend/src/backend/api/routes/rooms.py). The backend
    checks room membership and idempotency before processing an order.
 2. [Sarvam adapters](backend/src/backend/services/sarvam.py) turn input into a
