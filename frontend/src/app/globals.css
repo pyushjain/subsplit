@@ -128,3 +128,16 @@
     @apply font-sans;
   }
 }
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-900;
+    font-variant-numeric: tabular-nums;
+  }
+  button:not(:disabled), select { cursor: pointer; }
+  button:disabled { cursor: default; }
+  button:focus-visible, select:focus-visible { @apply outline-2 outline-offset-2 outline-teal-700; }
+}
+
+@layer components {
+  .panel { @apply rounded-2xl border border-slate-200 bg-white shadow-xs; }
+}
