@@ -1,36 +1,36 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SubSplit web app
 
-## Getting Started
+[Live demo](https://subsplit-kappa.vercel.app/) · [Judge walkthrough](../README.md#judge-walkthrough) · [Backend setup](../README.md#run-locally)
 
-First, run the development server:
+This Next.js app uses the App Router, TypeScript and Tailwind CSS. It serves the Geist font and [illustrations](public/) locally. The browser talks to the FastAPI server directly.
+
+## Start the app
+
+Start the [API](../backend/README.md) first. From `frontend/`, use Node.js 22+ and npm.
 
 ```bash
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [localhost:3000](http://localhost:3000). The page creates a room on first load. If **Reconnect** appears, check [API liveness](http://localhost:8000/healthz) and the [backend troubleshooting guide](../backend/README.md#troubleshooting).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+For a different API host, copy [.env.example](.env.example) to `.env.local` and set `NEXT_PUBLIC_API_URL` to the API origin, without `/api`. The client adds `/api/rooms`. Set it before starting development or building for deployment. The API's `CORS_ORIGINS` must include the exact web origin, including scheme and port. Never put a service key in a public variable.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Browser behavior
 
-## Learn More
+- **Rooms.** The [client](src/lib/subsplit.ts) stores the room ID under `subsplit.room_id` in local storage. Switching profiles changes the requester, displayed balance and spoken language within that room. Reloading reopens the room. Clearing browser storage loses the reference while the data remains in Supabase.
+- **Inputs.** [Amount and Text](src/components/order-runner.tsx) submit a JSON prompt. Upload accepts JPEG, PNG, WebP and PDF files up to 10 MiB. Try the [sample bill](../docs/sample-bill.pdf). Voice needs localhost or HTTPS, microphone permission and a browser with MediaRecorder support. Recording stops automatically after about 28 seconds.
+- **Retries.** The [page](src/app/page.tsx) saves amount and text jobs in session storage. Files and recordings stay in memory. Keep the original tab open and use **Retry split** if offered. A new recording has different bytes and cannot resume a reserved checkout.
+- **Receipts.** [Bill details](src/components/results.tsx) shows shares, explanations and the event trace. Audio belongs to the latest successful order response. It is unavailable after a page refresh.
+- **Group settings.** [My group](src/components/agent-card.tsx) controls card sharing, freezing, automatic approvals and the per-bill limit. **Reset group** deletes the room on the server and starts another one.
 
-To learn more about Next.js, take a look at the following resources:
+## Check a production build
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm run lint
+npm run build
+npm start
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Stop the development server first if it uses the same port. Run the [walkthrough](../README.md#judge-walkthrough) on the local build and check **My bills** after marking a share paid back.

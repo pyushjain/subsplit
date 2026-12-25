@@ -1,16 +1,40 @@
-# OS
+# OS and editors
 .DS_Store
 Thumbs.db
-
-# Editors
 .idea/
 .vscode/
 *.swp
 
-# Logs
+# Local settings, keys and logs
+.env
+.env.*
+!.env.example
+*.pem
 *.log
 
-# Environment
-.env
-.env.local
-.env.*.local
+# Python, including the merchant subprocess
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+/backend/dist/
+
+# Next.js, TypeScript and package managers
+/frontend/node_modules/
+/frontend/.next/
+/frontend/out/
+/frontend/build/
+/frontend/.vercel/
+/frontend/coverage/
+/frontend/next-env.d.ts
+*.tsbuildinfo
+.pnp
+.pnp.*
+/frontend/.yarn/*
+!/frontend/.yarn/patches
+!/frontend/.yarn/plugins
+!/frontend/.yarn/releases
+!/frontend/.yarn/versions

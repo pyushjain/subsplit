@@ -1,46 +1,114 @@
 # SubSplit
 
-**Sarvam AI Year-End Hackathon · Track 03 · Save More Money**
+**[Try the live demo](https://subsplit-kappa.vercel.app/) · [Sample receipt](docs/sample-bill.pdf) · [Run locally](#run-locally) · [API guide](backend/README.md)**
 
-Four friends share a Zomato order. Their money agents compare card offers, choose
-an authorized payer, verify individual shares and simplify what everyone owes.
-Checkout is a local sandbox. It generates a receipt without moving money or
-placing an order with Zomato.
+[Sarvam AI Year-End Hackathon](https://www.sarvam.ai/year-end-hackathon) · Resolution 03 · **Save More Money**
+
+Four friends are about to split a ₹2,000 dinner. Paying with your own card would save ₹100. Bobby's card could save ₹300, but can his agent approve the whole payment? SubSplit checks the group's shared offers and spending limits **before checkout**, then splits the discounted total and tracks repayments.
+
+In this example, picking Bobby saves the group **an extra ₹200** over your card. Each friend owes ₹425 for dinner instead of ₹475.
+
+> **Sandbox only.** The four profiles, card offers and Zomato checkout are simulated. No money moves and no food is ordered. Use fictional details only. The live app can send text, audio and receipts to Sarvam.
+
+## Judge walkthrough
+
+1. [Open SubSplit](https://subsplit-kappa.vercel.app/) in a fresh browser profile. It creates **Hyderabad Squad** automatically. Stay on **You**. No sign-in or API key is needed for the hosted demo.
+2. Choose **Split a bill → Amount**. Leave **₹2,000** and all four people selected, then press **Split ₹2,000**.
+3. Check **Bill details**. With the default limits and an approval, **Bobby** pays **₹1,700** after a **₹300** discount. All four shares are **₹425**. Bobby covers his own share, so only three friends owe him money.
+4. Open **How we split this bill → Technical details**. Follow the four `QUERY_PERKS` events, the payer's `DELEGATE_CHECKOUT`, one `SANDBOX_CHECKOUT` and a `VERIFY_SPLIT` for each participant. The trace shows sources, decisions and timings.
+5. Close the receipt and open **View bills**. Under **Who owes what**, check the three ₹425 balances. Reopen the bill and choose **Settle → Mark paid back** next to Priya. Two balances remain and **Saved together** stays at ₹300.
+
+<p align="center">
+  <img src="docs/amount.jpg" width="31%" alt="Amount tab with the ₹2,000 preset and all four friends selected">
+  <img src="docs/receipt.jpg" width="31%" alt="Bobby paid ₹1,700 after saving ₹300, with four ₹425 shares">
+  <img src="docs/balance.jpg" width="31%" alt="The You profile owes Bobby ₹425 and the group has saved ₹300">
+</p>
+
+The screenshots show the local policy path. Live Prism decisions can vary. If a share says **Review**, choose **Review → Confirm** to accept the amount. It stays outstanding until you mark it paid back.
+
+## Try a different outcome
+
+Use **New bill** after the first split. On mobile, **My group** and **My bills** are in the menu. Each row below starts from the default group. Prior payments consume daily and monthly limits.
+
+| What to test | What to do | What to look for |
+| --- | --- | --- |
+| Best card is frozen | In **My group → Bobby**, enable **Freeze card**. Split ₹2,000 four ways. | Bobby is skipped. Priya's ₹1,800 charge exceeds her ₹1,500 limit. **You** pay ₹1,900. Look for two `FALLBACK` events. |
+| Change one limit | Keep Bobby frozen. Edit Priya's **Auto-pay limit per bill** to ₹1,800, save, then split ₹2,000 again. | Priya can now pay ₹1,800. Everyone's share drops from ₹475 to ₹450. |
+| No eligible payer | With default settings, choose the **₹3,400** preset for everyone. | **Bill unpaid** lists the reasons. Even Bobby would need to pay ₹3,100. No new bill or debt appears. |
+| Review a share | Set Arjun's limit to ₹400. Split ₹2,000 among all four. | Bobby can still pay. Arjun's ₹425 share needs review because it exceeds his limit. |
+| Rounding | In **Text**, submit `Zomato ₹1,200.01 for You, Bobby, Priya`. | After ₹180 off, the shares are ₹340.01, ₹340 and ₹340. They add up to ₹1,020.01. |
+
+**Start fresh safely.** Use a separate browser profile to preserve a previous run. **My group → Reset group** permanently deletes that group's bills, balances and card settings, then creates a new group. Only reset your own disposable demo.
+
+### What to do and what to avoid
+
+- **Use Zomato and one clear total.** For text, include digits and a currency marker, such as `Zomato ₹1,200 for You, Bobby, Priya`. Multiple prices can be ambiguous. Zomato is the only merchant adapter.
+- **Choose who shares the cost.** All four agents can still offer to pay, even if someone is outside the split. Turn off **Share card offers** to keep a card out of the comparison. A frozen shared card still appears for evaluation and can be declined.
+- **Keep data fictional.** Don't enter card numbers, payment credentials, addresses or real bills. Keep the room ID private. Anyone with it can operate that room, including switching profiles and deleting the group.
+- **Retry the same bill after an interruption.** Use **Resume split** or **Retry split** when offered. Keep the tab open for voice and uploads. Don't change the group or start another order while checkout is pending.
+
+## Where Sarvam AI is used
+
+The [Sarvam integration](backend/src/backend/services/sarvam.py) handles language, document extraction and payment review. The [merchant](mcp/zomato_offers/server.py) calculates discounts and the [ledger](backend/src/backend/services/ledger.py) divides integer paise. A model cannot override a spending limit.
+
+| Sarvam product | How to exercise it | Evidence in the app |
+| --- | --- | --- |
+| **Sarvam 105B** · `sarvam-105b` | Submit the **Text** example. The API validates a structured order and checks the price against explicit digits. | `INTENT` shows the source, merchant, category, total and people. |
+| **Sarvam Prism** · `sarvam-prism` | Try the normal and frozen-card flows. The payer checks the whole discounted bill. Each participant then checks their share. | `DELEGATE_CHECKOUT` and `VERIFY_SPLIT` show the verdict, reason and confidence when available. |
+| **Dictate** | Choose **Voice → Record**. Say “Zomato, two thousand rupees for everyone.” Stop recording and choose **Split bill**. | `DICTATE` precedes `INTENT`. If the transcript lacks a clear numeric total, use **Amount**. |
+| **Document AI** · `sarvam-vision-v1` | Download the [synthetic PDF](docs/sample-bill.pdf), select **Upload**, choose the file and press **Split bill**. | `VISION` shows the item count and service charge. Check for ₹2,000 gross, already including the ₹50 charge. |
+| **Mayura** · `mayura:v1` | Switch to **Bobby** for Hindi or **Priya** for Telugu before submitting a bill. | The spoken summary uses the requester's language, even when another friend pays. |
+| **Bulbul** · `bulbul:v4-flash` | Play the audio on the new receipt. **You** and **Arjun** use English and skip translation. | A WAV player appears when generation succeeds. Listen before refreshing or running another bill. |
+
+**Reading the trace.** A source of `sarvam-105b` or `prism` identifies a model result. `regex` means the explicit text parser ran, `local` means the local rules passed without Prism, and `ap2` means a hard rule blocked approval. Text and amount can still work during a service outage. Voice and receipt extraction require Sarvam. Audio is optional.
+
+## How a bill moves through the system
+
+1. The [Next.js client](frontend/README.md) sends the bill to [FastAPI](backend/src/backend/api/routes/rooms.py). Each submission carries a retry key.
+2. The [orchestrator](backend/src/backend/services/orchestrator.py) requests offers from a local MCP server and asks [four in-process agents](backend/src/backend/services/a2a.py) for shared perks. Agents expose offer metadata and remaining capacity. Card secrets stay in the [vault](backend/src/backend/services/vault.py).
+3. Candidates are tried in order of savings. Only an `AUTO_APPROVED` payer can reserve a payment. If everyone declines, the trace explains why and the ledger stays unchanged.
+4. The merchant issues a repeatable sandbox receipt. The API records the shares and decisions in [Supabase](supabase/schema.sql). Across bills, offsetting debts reduce the number of repayments.
+
+See the [backend guide](backend/README.md) for the offer table, retry rules, JSON-RPC examples and merchant interface.
 
 ## Run locally
 
-Use Python 3.12+, uv, Node.js 22+ and npm. Keep the repository layout intact.
-The backend finds the merchant programs in the adjacent [mcp directory](mcp/).
+Use Python 3.12+, uv, Node.js 22+ and npm. Keep `backend/` and `mcp/` side by side. The API launches the merchant itself.
 
-1. Use the existing Supabase tables. For an empty project, run
-   [supabase/schema.sql](supabase/schema.sql) once in the SQL editor.
-   This script creates six tables and is **not safe to rerun** over an existing
-   schema. Restrict table access to the backend service role in your project.
-2. Supply the backend settings below through the process environment or a
-   private `backend/.env`. Generate a persistent master key with
-   `openssl rand -hex 32`. Keep both keys and the master key out of Git.
-3. Start the API and web app in separate terminals from the repo root.
+```bash
+git clone https://github.com/pyushjain/subsplit.git
+cd subsplit
+```
 
-| Setting | Purpose |
-| --- | --- |
-| `SUPABASE_URL` | Supabase project URL |
-| `SUPABASE_SERVICE_KEY` | Backend-only service role credential |
-| `VAULT_MASTER_KEY` | Persistent high-entropy key for the vaults |
-| `SARVAM_API_KEY` | Enables all live Sarvam features |
-| `CORS_ORIGINS` | JSON array, default `["http://localhost:3000"]` |
-| `API_PREFIX` | Keep the default `/api` for this app |
-| `NEXT_PUBLIC_API_URL` | Frontend origin of the API, default `http://localhost:8000`, without `/api` |
+### 1. Prepare the API
 
-Start the API with one worker.
+Use a private Supabase test project. Run [schema.sql](supabase/schema.sql) **once** in the SQL editor of an empty project. Skip this step if the six tables already exist. The script creates tables without access policies. Restrict table access to the backend service role before use.
 
 ```bash
 cd backend
 uv sync --locked
+cp -n .env.example .env
+openssl rand -hex 32
+```
+
+Edit `backend/.env` using the [example](backend/.env.example). Keep secrets out of Git and the frontend.
+
+| Setting | Value |
+| --- | --- |
+| `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` | Project URL and backend service role key. Required for rooms, even with local decision rules. |
+| `VAULT_MASTER_KEY` | Paste the generated value and keep it stable. An ephemeral key leaves old cards unreadable after restart. |
+| `SARVAM_API_KEY` | Use a [Sarvam key](https://indus.sarvam.ai/) for the full demo. Leave blank to reproduce the local amount and text examples. |
+| `CORS_ORIGINS` and `API_PREFIX` | Defaults are `["http://localhost:3000"]` and `/api`. Keep the prefix for the web client. |
+
+In the same terminal, start one API worker.
+
+```bash
 uv run backend
 ```
 
-Start the web app. Set the public API origin before building or starting Next.js.
-The app serves its illustrations and Geist font locally.
+### 2. Start the web app
+
+Open another terminal at the repo root. The [frontend settings](frontend/.env.example) are optional for localhost.
 
 ```bash
 cd frontend
@@ -48,166 +116,15 @@ npm ci
 npm run dev
 ```
 
-Open [SubSplit](http://localhost:3000). It creates a group and stores the room
-UUID in local storage. The profile menu selects the requester and spoken language.
-Choose **Split a bill**, enter the total and tap the friends who are sharing.
-**My bills** shows receipts, savings and balances. Open a bill to review a share
-or mark it paid back. **My group** holds card settings and spending limits.
-**Reset group** deletes the room, including its orders, vaults and history.
-The [OpenAPI UI](http://localhost:8000/docs) describes the REST endpoints.
-`GET /healthz` checks liveness. `GET /api/health/stack` calls Supabase and Sarvam.
+Open [localhost:3000](http://localhost:3000) and follow the [walkthrough](#judge-walkthrough). If the group won't load, check [API liveness](http://localhost:8000/healthz), the database settings and the allowed browser origin. The [stack check](http://localhost:8000/api/health/stack) calls both services and returns 503 without a working Sarvam key. See [troubleshooting](backend/README.md#troubleshooting).
 
-## Try the waterfall
+## Verify without credentials
 
-| Friend | Card code | Offer | Auto limit | Speech |
-| --- | --- | --- | --- | --- |
-| You | SBI_SIMPLYCLICK | 5% up to ₹100 | ₹2,000 | en-IN |
-| Bobby | HDFC_SWIGGY | 15% up to ₹300 | ₹2,500 | hi-IN |
-| Priya | AXIS_ACE | 10% up to ₹200 | ₹1,500 | te-IN |
-| Arjun | KIWI_UPI | 5% up to ₹100 | ₹500 | en-IN |
-
-Start each independent example in a new room. Live Prism decisions can vary.
-
-- **Zomato ₹2,000 for all 4** gives Bobby a ₹300 discount. The group pays
-  ₹1,700, with four shares of ₹425. Each other friend owes Bobby ₹425.
-- **Fallback** works with Bobby's card frozen. Priya's ₹1,800 net exceeds her
-  default limit, so You are next at ₹1,900. To see Priya win, set her auto-pay
-  limit to ₹1,800 in **My group** before splitting the bill. On the receipt,
-  expand **How we split this bill** and then **Technical details** to see the
-  FALLBACK steps.
-- **Zomato ₹3,400 for all 4** exceeds every default mandate. The refusal
-  includes the reasons. No checkout or split is recorded.
-- **Zomato ₹1,200 for You, Bobby, Priya** divides evenly into three ₹340 shares.
-  Try **₹1,200.01** for shares of ₹340.01, ₹340 and ₹340.
-- **Voice** records a short microphone clip on localhost or HTTPS.
-  **Upload** accepts JPEG, PNG, WebP and PDF. Choose **Split bill** to submit
-  the recording or receipt. Use only synthetic data suitable for sending to Sarvam.
-
-## Architecture
-
-1. The [Next.js app](frontend/src/app/page.tsx) sends text or multipart
-   input to [FastAPI](backend/src/backend/api/routes/rooms.py). The backend
-   checks room membership and idempotency before processing an order.
-2. [Sarvam adapters](backend/src/backend/services/sarvam.py) turn input into a
-   validated intent. Prices come from explicit digits. Discounts use integer
-   division. No model calculates discounts, shares or balances.
-3. The [MCP registry](backend/src/backend/services/mcp_client.py) starts the
-   [Zomato server](mcp/zomato_offers/server.py) with the backend interpreter
-   over MCP stdio. MCP 2.4.1 calls FastMCP `MCPServer`. Each tool has a timeout.
-4. The [agent mesh](backend/src/backend/services/a2a.py) exchanges JSON-RPC 2.0
-   messages in process and exposes the custom methods over HTTP. The requester
-   queries all four agents. A shared perk contains only bank code, card code,
-   label and remaining monthly cap. A private card returns no perks.
-5. The [orchestrator](backend/src/backend/services/orchestrator.py) ranks by
-   savings. A receiving agent checks the card, monthly capacity, frozen state,
-   blocked categories, auto limit, daily spend and Prism verdict. Only
-   AUTO_APPROVED can proceed. A rejection tries the next candidate.
-6. A successful delegation reserves a PENDING transaction and saves its plan.
-   Only the payer opens their [vault](backend/src/backend/services/vault.py).
-   AES-256-GCM uses SHA-256 of the master key, a fresh 96-bit nonce and
-   authenticated owner, card ID and card code. The random sandbox secret
-   produces a token scoped to room, transaction, merchant and amount. The MCP
-   client signs the checkout arguments for the local server session.
-7. The deterministic merchant receipt is stored before split processing.
-   [Ledger math](backend/src/backend/services/ledger.py) distributes leftover
-   paise in You, Bobby, Priya, Arjun order among participants. Split reviews
-   run concurrently. The backend stores one split per friend and transaction,
-   updates the card's reserved usage and marks the transaction PAID.
-8. Netting offsets unpaid shares across paid orders and minimizes transfers
-   among the four friends. Pending reviews count as outstanding. Confirming a
-   share acknowledges it. Settling it removes it from the balance.
-
-### Sarvam features
-
-| Stage | Integration | Failure behavior |
-| --- | --- | --- |
-| Intent | `sarvam-105b` with a strict JSON schema | Regex parser for explicit orders |
-| Review | [Prism](https://docs.sarvam.ai/api/token-factory/decisions-api) with three fixed choices | Local mandate checks, null confidence |
-| Speech input | Dictate with custom vocabulary and clean transliteration | Retry or type the order |
-| Bill input | [Vision](https://docs.sarvam.ai/api/api-guides-tutorials/models/sarvam-vision) via Doc AI extract and bounded polling | Reject incomplete or unclear bills |
-| Confirmation | `mayura:v1` to native Hindi or Telugu, then [Bulbul v4 Flash](https://docs.sarvam.ai/api/api-guides-tutorials/models/bulbul) to base64 WAV | Text summary remains available |
-
-English goes directly to Bulbul. Both payer and split checks use
-`sarvam-prism`. A hard mandate violation always wins. Trace latency is elapsed
-wall time rounded to milliseconds, so a local call may show zero. No fixed
-Prism latency is assumed. A missing master key produces a warning and an
-ephemeral development key. Those cards cannot be reopened after a restart.
-
-### API examples
-
-Use the returned room UUID for subsequent requests. Preserve the same key,
-requester, participant list and input bytes when retrying a submission.
+Run these from the repo root. The backend suite uses test doubles for Supabase and Sarvam and exercises the real MCP subprocess in integration tests. Frontend checks require `npm ci` first.
 
 ```bash
-api=http://localhost:8000/api
-room=$(curl -fsS -X POST "$api/rooms" | jq -r '.room.id')
-base="$api/rooms/$room"
-curl -fsS "$base/orders/run" -H 'Content-Type: application/json' \
-  -d '{"prompt":"Zomato ₹2,000 for all 4","idempotency_key":"demo1","include_audio":false}'
-curl -fsS "$base" | jq '.balances'
-curl -fsS "$base/agents/bobby/.well-known/agent.json"
-curl -fsS "$base/a2a" -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"query_perks","params":{"slug":"bobby"}}'
+(cd backend && uv run --locked pytest -q && uv run --locked ruff check . ../mcp)
+(cd frontend && npm run lint && npm run build)
 ```
 
-All paths below are relative to `/api/rooms/{room_id}`.
-
-| Method and path | Input |
-| --- | --- |
-| POST `/orders/run` | JSON prompt, optional requested_by_slug, participant_slugs, idempotency_key, include_audio |
-| POST `/orders/voice`, `/orders/receipt` | Multipart file up to 10 MiB, optional order fields, repeated participant_slugs |
-| PATCH `/agents/{agent_id}/mandate` | Any of max_auto_paise, daily_cap_paise, frozen, blocked_categories, is_frozen, is_shared_with_group |
-| POST `/splits/{split_id}/confirm` | Append `?settle=true` to mark paid back |
-| POST `/a2a` | JSON-RPC with id, method and params |
-| DELETE room root | Cascading reset |
-
-For JSON-RPC, `verify_split` accepts slug, share_paise and optional category.
-External `delegate_checkout` takes the target slug and the text order fields.
-It re-quotes and checks the target through the same authorized checkout path.
-The ordinary order endpoint runs the full waterfall.
-
-### Add a merchant
-
-Add a trusted `mcp/<merchant>_offers/server.py` implementing
-`CommerceMCPAdapter` with structured MCP results. Return
-`{"offers":{"CARD_CODE":discount_paise}}` from `get_offers`. Verify the quoted
-discount and session proof in `sandbox_checkout` and return a repeatable
-receipt_ref and net_paise. See the Zomato implementation for token framing.
-The registry discovers the directory automatically. Extend the offline
-parser's merchant names for additional no-key demos.
-
-## Verification
-
-Backend tests mock Supabase and Sarvam, and run the real stdio merchant in
-integration tests. The live smoke script uses configured credentials, sends a
-synthetic order, checks replay and deletes its own room.
-
-```bash
-cd backend
-uv run ruff check . ../mcp
-uv run pytest -v
-uv run python scripts/smoke.py
-```
-
-Run frontend verification from the repository root.
-
-```bash
-cd frontend
-npm run lint
-npm run build
-```
-
-## Sandbox boundaries
-
-Use a single API worker and a private test database. This demo treats room IDs
-as capabilities and lets the operator switch personas. It implements the
-hackathon's JSON-RPC skills and AP2 spending rules locally. Production use
-would require authenticated users, database access policies, signed payment
-mandates, a real merchant integration and distributed transaction coordination.
-
-Supabase writes use several REST requests. The unique room/key constraint,
-room lock, saved checkout plan, repeatable receipt and split uniqueness
-support same-key recovery after interrupted writes. Complete an interrupted
-order before changing mandates or starting another. A different order with
-an already reserved key returns HTTP 409. Daily spend and monthly card limits
-use India time.
+For a configured test project, the [live smoke test](backend/scripts/smoke.py) checks a paid split and an identical retry, then deletes its own room. See the [verification instructions](backend/README.md#verification) before running it.
