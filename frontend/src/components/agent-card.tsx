@@ -63,14 +63,16 @@ export function Group({
   );
 }
 
-function AgentCard({
+export function AgentCard({
   agent,
+  share,
   disabled,
   patch,
   open,
   toggle,
 }: {
   agent: Agent;
+  share?: string;
   disabled: boolean;
   patch: (changes: Changes) => Promise<boolean>;
   open: boolean;
@@ -104,9 +106,13 @@ function AgentCard({
         <span className="grow">
           <span className="font-semibold">{agent.display_name}</span>
           <span className="block text-xs muted mt-0.5">
-            {status} · {language}
+            {status} ·{" "}
+            {share !== undefined
+              ? "AP2 " + price(mandate.max_auto_paise)
+              : language}
           </span>
         </span>
+        {share !== undefined && <strong>{share}</strong>}
         <ChevronDown size={18} className={open ? "rotate-180" : ""} />
       </button>
       {open && (

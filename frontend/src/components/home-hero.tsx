@@ -1,30 +1,48 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowRight,
-  ArrowDown,
+  CarFront,
   Check,
   ChevronDown,
+  Clapperboard,
   Menu,
-  Plus,
-  ScanLine,
-  Percent,
+  MessageCircle,
+  Network,
+  Popcorn,
+  ReceiptText,
+  RotateCcw,
+  Soup,
   UsersRound,
   X,
 } from "lucide-react";
-import { names, price, type RoomState, type Slug } from "@/lib/subsplit";
+import { names, type Server, type Slug } from "@/lib/subsplit";
 import { Avatar, Brand } from "./common";
 
-type HeroProps = {
-  room: RoomState | null;
+type NavProps = {
   persona: Slug;
   change: (slug: Slug) => void;
-  split: () => void;
   group: () => void;
-  about: () => void;
+  reset: () => void;
+  bills: () => void;
+  chat: () => void;
+  servers: () => void;
   resume: boolean;
+  isBills: boolean;
+  unpaid: number;
+  online: number;
 };
-
-function Navigation({ persona, change, group, about, resume }: HeroProps) {
+export function Navigation({
+  persona,
+  change,
+  group,
+  reset,
+  bills,
+  chat,
+  servers,
+  resume,
+  isBills,
+  unpaid,
+  online,
+}: NavProps) {
   const [menu, setMenu] = useState<"profile" | "navigation" | null>(null);
   const header = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -58,16 +76,24 @@ function Navigation({ persona, change, group, about, resume }: HeroProps) {
 
   return (
     <header className="masthead" ref={header}>
-      <Brand />
+      <Brand onClick={chat} />
       <nav
         aria-label="Main"
         className={menu === "navigation" ? "nav-links expanded" : "nav-links"}
         onClick={() => setMenu(null)}
       >
-        <a href="#marketplace">Marketplace</a>
-        <button onClick={about}>How it works</button>
-        <button onClick={group}>My group</button>
-        <a href="#bills">My bills</a>
+        <button onClick={chat} aria-current={!isBills ? "page" : undefined}>
+          <MessageCircle size={16} />
+          Chat
+        </button>
+        <button onClick={bills} aria-current={isBills ? "page" : undefined}>
+          <ReceiptText size={16} />
+          Bills {!!unpaid && <span className="count">{unpaid}</span>}
+        </button>
+        <button onClick={servers}>
+          <Network size={16} />
+          MCP Servers <span className="count online">{online}</span>
+        </button>
       </nav>
       <button
         className="profile-button"
@@ -107,159 +133,96 @@ function Navigation({ persona, change, group, about, resume }: HeroProps) {
               {slug === persona && <Check className="ml-auto" size={17} />}
             </button>
           ))}
+          <hr className="my-2 border-black/10" />
+          <button
+            onClick={() => {
+              setMenu(null);
+              bills();
+            }}
+          >
+            <ReceiptText size={17} />
+            My Bills
+          </button>
+          <button
+            onClick={() => {
+              setMenu(null);
+              group();
+            }}
+          >
+            <UsersRound size={17} />
+            My Group & Cards
+          </button>
+          <button
+            onClick={() => {
+              setMenu(null);
+              reset();
+            }}
+          >
+            <RotateCcw size={17} />
+            Reset Demo
+          </button>
         </div>
       )}
     </header>
   );
 }
 
-export function HomeHero(props: HeroProps) {
-  const { room, persona, split, resume } = props;
-  const paid = room?.transactions.filter((t) => t.status === "PAID") ?? [];
-  const saved = paid.reduce((total, t) => total + t.discount_paise, 0);
-  const balance =
-    room?.balances.reduce(
-      (sum, b) =>
-        sum +
-        (b.creditor === persona
-          ? b.amount_paise
-          : b.debtor === persona
-            ? -b.amount_paise
-            : 0),
-      0,
-    ) ?? 0;
-  const debts = room?.balances.filter((b) => b.debtor === persona) ?? [];
-  const creditor = debts.length === 1 ? debts[0].creditor : null;
-  const owes =
-    (persona === "you" ? "You owe" : names[persona] + " owes") +
-    (creditor ? " " + (creditor === "you" ? "you" : names[creditor]) : "");
-  const gets =
-    persona === "you" ? "You get back" : names[persona] + " gets back";
-  const upToDate = persona === "you" ? "You’re" : names[persona] + " is";
-  const active = paid.length > 0 && !resume;
+const examples = [
+  [Soup, "Order ₹2,000 biryani for all 4"],
+  [Clapperboard, "Book Dune for 3 members"],
+  [CarFront, "Get an airport cab for all 4"],
+  [Popcorn, "Party snacks from Blinkit for You, Bobby, Priya"],
+] as const;
 
+export function HomeHero({
+  children,
+  send,
+  servers,
+  connect,
+  disabled,
+}: {
+  children: ReactNode;
+  send: (text: string) => void;
+  servers: Server[];
+  connect: () => void;
+  disabled: boolean;
+}) {
   return (
-    <section id="home" className="hero-frame">
-      <div className="hero">
-        <Navigation {...props} />
-        <div className="hero-content">
-          {resume ? (
-            <>
-              <h1>
-                Finish your
-                <br />
-                bill split.
-              </h1>
-              <p>One bill still needs your attention.</p>
-            </>
-          ) : active ? (
-            <>
-              {balance === 0 ? (
-                <h1>
-                  {upToDate}
-                  <br />
-                  all settled.
-                </h1>
-              ) : (
-                <h1 className="balance-heading">
-                  <span>{balance > 0 ? gets : owes}</span>
-                  <br />
-                  {price(Math.abs(balance))}
-                </h1>
-              )}
-              <p>
-                Your group saved {price(saved)} on{" "}
-                {paid.length === 1 ? "1 bill" : paid.length + " bills"}.
-              </p>
-            </>
-          ) : (
-            <>
-              <h1>
-                Split bills.
-                <br />
-                Save together.
-              </h1>
-              <p>
-                Find the best card offer and see
-                <br className="intro-break" /> who owes what.
-              </p>
-            </>
-          )}
-          <div className="hero-actions">
-            {!active && !resume && (
-              <a href="#marketplace" className="pill primary">
-                Marketplace <ArrowRight size={19} />
-              </a>
-            )}
-            {active && (
-              <a href="#bills" className="pill primary">
-                View bills <ArrowDown size={19} />
-              </a>
-            )}
+    <section className="welcome">
+      <h1>
+        Split bills.
+        <br />
+        Save together.
+      </h1>
+      <p>Find the best offer across your group’s cards.</p>
+      {children}
+      <div className="starters">
+        {examples.map(([Icon, prompt]) => (
+          <button key={prompt} disabled={disabled} onClick={() => send(prompt)}>
+            <Icon size={17} />
+            {prompt}
+          </button>
+        ))}
+      </div>
+      <div className="merchants">
+        {["zomato", "swiggy", "blinkit", "district", "travel"].map((id) => {
+          const status = servers.find((s) => s.merchant === id)?.health;
+          return (
             <button
-              className={"pill " + (resume ? "primary" : "glass")}
-              onClick={split}
+              key={id}
+              title={status || "Connecting"}
+              onClick={() =>
+                status === "online" ? send("Browse " + id) : connect()
+              }
+              disabled={disabled}
             >
-              {active ? (
-                <>
-                  <Plus size={19} />
-                  New bill
-                </>
-              ) : (
-                <>
-                  {resume ? "Resume split" : "Split a bill"}
-                  {resume && <ArrowRight size={21} />}
-                </>
-              )}
+              <i className={status} />
+              {id[0].toUpperCase() + id.slice(1)}
             </button>
-          </div>
-        </div>
-        <a href="#bills" className="down-link" aria-label="Scroll to my bills">
-          <ChevronDown size={24} strokeWidth={2.2} />
-        </a>
+          );
+        })}
+        <button onClick={connect}>+ Connect MCP</button>
       </div>
     </section>
-  );
-}
-
-export function HowItWorks({ split }: { split: () => void }) {
-  return (
-    <>
-      <ol className="space-y-6">
-        {[
-          {
-            icon: ScanLine,
-            title: "Add your bill",
-            body: "Shop the marketplace, describe a booking, or enter a bill total. Choose who’s sharing.",
-          },
-          {
-            icon: Percent,
-            title: "Get the best available offer",
-            body: "SubSplit compares merchant prices and coupons across shared cards, then asks the lowest-cost eligible payer for approval.",
-          },
-          {
-            icon: UsersRound,
-            title: "See who owes what",
-            body: "The discounted total is split evenly. Open My bills to review shares and mark friends paid back.",
-          },
-        ].map(({ icon: Icon, title, body }) => (
-          <li className="flex gap-4 items-start" key={title}>
-            <span className="feature-icon">
-              <Icon size={22} />
-            </span>
-            <div>
-              <h3 className="font-semibold mb-1">{title}</h3>
-              <p className="text-sm muted leading-relaxed">{body}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
-      <p className="demo-note mt-6">
-        This demo uses sample cards. No money moves and no order is placed.
-      </p>
-      <button className="pill primary w-full mt-5" onClick={split}>
-        Split a bill <ArrowRight size={18} />
-      </button>
-    </>
   );
 }

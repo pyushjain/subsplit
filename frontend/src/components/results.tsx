@@ -38,7 +38,7 @@ function status(splits: Split[]) {
   const toReview = splits.filter((s) => s.status === "PENDING").length;
   if (toReview) return toReview + " to review";
   const unpaid = splits.filter(
-    (s) => !s.is_payer && s.status !== "SETTLED",
+    (s) => !s.is_payer && s.status !== "SETTLED" && s.share_paise > 0,
   ).length;
   return unpaid
     ? unpaid + (unpaid === 1 ? " share due" : " shares due")
@@ -221,52 +221,6 @@ function friendlyReason(reason: unknown) {
   }
 }
 
-export function Declined({
-  result,
-  group,
-  edit,
-}: {
-  result: Result;
-  group: () => void;
-  edit: () => void;
-}) {
-  const reasons = result.agent_events.filter(
-    (e) => e.event_type === "FALLBACK",
-  );
-  return (
-    <>
-      <p className="muted text-[15px] mb-5">
-        None of the shared cards could cover this bill. No payment or split was
-        recorded.
-      </p>
-      {reasons.map(({ payload, step_order }) => {
-        const slug = payload.skipped as Slug;
-        return (
-          <div
-            className="flex items-center gap-2.5 text-sm py-2"
-            key={step_order}
-          >
-            <Avatar slug={slug} size={32} />
-            {names[slug]}
-            <span className="muted ml-auto text-right">
-              {friendlyReason(payload.reason)}
-            </span>
-          </div>
-        );
-      })}
-      <div className="flex gap-2 mt-6">
-        <button className="pill secondary flex-1 compact" onClick={group}>
-          Card settings
-        </button>
-        <button className="pill primary flex-1 compact" onClick={edit}>
-          Try again
-        </button>
-      </div>
-      <Trace events={result.agent_events} />
-    </>
-  );
-}
-
 export function BillDetails({
   room,
   tx,
@@ -288,6 +242,12 @@ export function BillDetails({
     .sort(
       (a, b) => memberIds.indexOf(a.agent_id) - memberIds.indexOf(b.agent_id),
     );
+  const even = shares.every(
+    (s, i) =>
+      s.share_paise ===
+      Math.floor(tx.net_paise / shares.length) +
+        Number(i < tx.net_paise % shares.length),
+  );
   const payer = room.agents.find((a) => a.id === tx.payer_agent_id)!;
   const chosen = tx.purchase?.comparisons.find(
     (c) => c.merchant === tx.merchant && c.payer === payer.slug,
@@ -304,6 +264,9 @@ export function BillDetails({
           <span className="font-semibold text-lg">{merchant(tx)}</span>
           <span className="text-xs muted">{date(tx)} · Demo</span>
         </div>
+        <small className="block muted wrap-anywhere my-2">
+          Receipt · {tx.receipt_ref}
+        </small>
         {tx.purchase && <Lines items={tx.purchase.items} />}
         <div className="flex justify-between my-3 text-sm">
           <span>Original bill</span>
@@ -358,13 +321,39 @@ export function BillDetails({
       <ul className="divide-y divide-black/8">
         {shares.map((share) => {
           const person = room.agents.find((a) => a.id === share.agent_id)!;
+          const source = events.find(
+            (e) => e.event_type === "VERIFY_SPLIT" && e.actor === person.slug,
+          )?.payload.source;
           const due =
             share.status === "PENDING" ||
-            (!share.is_payer && share.status === "CONFIRMED");
+            (!share.is_payer &&
+              share.status === "CONFIRMED" &&
+              share.share_paise > 0);
           return (
             <li key={share.id} className="share-row">
               <Avatar slug={person.slug} size={34} />
-              <span className="grow font-medium">{person.display_name}</span>
+              <span className="grow font-medium">
+                {person.display_name}
+                <small
+                  title={share.prism_reason ?? undefined}
+                  className={
+                    "block text-xs " +
+                    (share.prism_verdict === "AUTO_APPROVED"
+                      ? "text-green-800"
+                      : "text-amber-800")
+                  }
+                >
+                  {source === "local"
+                    ? "Local policy"
+                    : source === "ap2"
+                      ? "AP2"
+                      : "Prism"}{" "}
+                  ·{" "}
+                  {share.prism_verdict === "AUTO_APPROVED"
+                    ? "Approved"
+                    : share.prism_verdict.toLowerCase()}
+                </small>
+              </span>
               <span>{price(share.share_paise)}</span>
               <span className="share-action">
                 {due ? (
@@ -382,7 +371,11 @@ export function BillDetails({
                   </button>
                 ) : (
                   <span className="muted text-xs">
-                    {share.is_payer ? "Payer" : "Paid back"}
+                    {share.is_payer
+                      ? "Payer"
+                      : share.share_paise
+                        ? "Paid back"
+                        : "No balance"}
                   </span>
                 )}
               </span>
@@ -446,9 +439,9 @@ export function BillDetails({
             {payer.display_name} had the best available offer within the group’s
             card limits.
             {shares.length > 1 &&
-              ` After the discount, we split ${price(tx.net_paise)} equally among ${shares.length} people.`}
+              ` After the discount, we split ${price(tx.net_paise)} ${even ? "equally" : "by custom shares"} among ${shares.length} people.`}
           </p>
-          {shares.length > 1 && tx.net_paise % shares.length !== 0 && (
+          {even && shares.length > 1 && tx.net_paise % shares.length !== 0 && (
             <p>
               The extra paise went to the first shares so the total adds up
               exactly.

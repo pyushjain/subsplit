@@ -38,7 +38,7 @@ function Stock({
   );
 }
 
-function SeatMap({
+export function SeatMap({
   item,
   selected,
   change,
@@ -86,26 +86,21 @@ function SeatMap({
 export function Catalog({
   name,
   server,
-  cart,
+  cart = [],
   mode,
   locked,
-  resume,
-  selected,
-  select,
   change,
   adjust,
 }: {
   name: string;
   server: Server;
-  cart: Selection[];
+  cart?: Selection[];
   mode: "shop" | "stock";
   locked: boolean;
-  resume: boolean;
-  selected: string;
-  select: (sku: string) => void;
-  change: (product: Product, quantity: number, seats?: string[]) => void;
-  adjust: (product: Product, stock: number) => void;
+  change?: (product: Product, quantity: number, seats?: string[]) => void;
+  adjust?: (product: Product, stock: number) => void;
 }) {
+  const [selected, select] = useState("");
   const products = server.items ?? [];
   const [query, search] = useState("");
   const [category, filter] = useState("");
@@ -114,7 +109,7 @@ export function Catalog({
   const list = products.filter(
     (item) =>
       (!category || item.category === category) &&
-      [item.name, item.detail, ...item.aliases]
+      [item.name, item.detail, ...(item.aliases ?? [])]
         .join(" ")
         .toLowerCase()
         .includes(searchText),
@@ -128,27 +123,29 @@ export function Catalog({
           reserved.
         </p>
       ) : (
-        <details className="store-deals">
-          <summary>
-            {server.deals?.length} offers{" "}
-            <span>
-              {server.deals?.find((d) => d.terms.includes("Buy one"))?.terms ??
-                server.deals?.[0]?.terms}
-            </span>
-            <ChevronDown className="ml-auto" size={16} />
-          </summary>
-          {server.deals?.map((deal) => (
-            <div key={deal.coupon} className="market-line">
+        !!server.deals?.length && (
+          <details className="store-deals">
+            <summary>
+              {server.deals?.length} offers{" "}
               <span>
-                <b>{deal.coupon}</b>
-                <small>
-                  {deal.card_code} {deal.category}
-                </small>
+                {server.deals?.find((d) => d.terms.includes("Buy one"))
+                  ?.terms ?? server.deals?.[0]?.terms}
               </span>
-              <span>{deal.terms}</span>
-            </div>
-          ))}
-        </details>
+              <ChevronDown className="ml-auto" size={16} />
+            </summary>
+            {server.deals?.map((deal) => (
+              <div key={deal.coupon} className="market-line">
+                <span>
+                  <b>{deal.coupon}</b>
+                  <small>
+                    {deal.card_code} {deal.category}
+                  </small>
+                </span>
+                <span>{deal.terms}</span>
+              </div>
+            ))}
+          </details>
+        )
       )}
       <div className="store-search">
         <input
@@ -189,8 +186,8 @@ export function Catalog({
                   <Stock
                     key={item.stock}
                     item={item}
-                    adjust={(stock) => adjust(item, stock)}
-                    disabled={locked || resume}
+                    adjust={(stock) => adjust?.(item, stock)}
+                    disabled={locked}
                   />
                 ) : item.seats.length ? (
                   <button
@@ -211,7 +208,7 @@ export function Catalog({
                         <button
                           aria-label={"Remove one " + item.name}
                           disabled={locked}
-                          onClick={() => change(item, count - 1)}
+                          onClick={() => change?.(item, count - 1)}
                         >
                           <Minus size={15} />
                         </button>
@@ -221,7 +218,7 @@ export function Catalog({
                     <button
                       disabled={locked || count >= item.stock}
                       aria-label={"Add " + item.name}
-                      onClick={() => change(item, count + 1)}
+                      onClick={() => change?.(item, count + 1)}
                     >
                       {!count && "Add"}
                       <Plus size={15} />
@@ -234,7 +231,7 @@ export function Catalog({
                   item={item}
                   selected={line?.seats ?? []}
                   change={(seats) => {
-                    if (!locked) change(item, seats.length, seats);
+                    if (!locked) change?.(item, seats.length, seats);
                   }}
                 />
               )}

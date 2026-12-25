@@ -7,14 +7,17 @@ export function Widget({
   resource,
   data,
   onSelect,
+  onCheckout,
 }: {
   room: string;
   merchant: string;
   resource: string;
   data?: object;
+  onCheckout?: () => void;
   onSelect?: (sku: string, quantity: number, seats: string[]) => void;
 }) {
   const iframe = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(320);
   const [html, setHTML] = useState("");
   const [failed, setFailed] = useState(false);
   const path =
@@ -46,6 +49,21 @@ export function Widget({
       const child = iframe.current?.contentWindow;
       if (!child || event.source !== child || event.origin !== "null") return;
       const msg = event.data;
+      if (
+        msg?.method === "ui/notifications/size-changed" &&
+        Number.isFinite(msg.params?.height)
+      ) {
+        setHeight(Math.max(90, Math.min(1000, Math.ceil(msg.params.height))));
+        return;
+      }
+      if (
+        !merchant.startsWith("remote_") &&
+        resource === "offer-card" &&
+        msg?.method === "subsplit/checkout"
+      ) {
+        onCheckout?.();
+        return;
+      }
       if (
         !merchant.startsWith("remote_") &&
         msg?.method === "subsplit/select" &&
@@ -79,11 +97,11 @@ export function Widget({
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [merchant, onSelect]);
+  }, [merchant, onSelect, onCheckout, resource]);
   if (failed)
     return (
       <p role="alert" className="muted text-sm">
-        Widget unavailable. Check the connection in Marketplace.
+        Widget unavailable. Check MCP Servers.
       </p>
     );
   if (!html)
@@ -96,6 +114,7 @@ export function Widget({
     <iframe
       ref={iframe}
       className="mcp-frame"
+      style={{ height }}
       title={merchant + " " + resource}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"

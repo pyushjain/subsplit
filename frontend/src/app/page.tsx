@@ -1,92 +1,120 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, LoaderCircle } from "lucide-react";
+import { LoaderCircle, PanelRightOpen, SquarePen } from "lucide-react";
 import { Group } from "@/components/agent-card";
-import { Alert, Brand, Dialog } from "@/components/common";
-import { HomeHero, HowItWorks } from "@/components/home-hero";
+import { Alert, Dialog } from "@/components/common";
+import { HomeHero, Navigation } from "@/components/home-hero";
 import { Marketplace } from "@/components/marketplace";
-import { OrderRunner } from "@/components/order-runner";
-import { BillDetails, Bills, Declined } from "@/components/results";
+import { BillDetails, Bills } from "@/components/results";
+import { Composer } from "@/components/composer";
+import { ChatThread, type Actions } from "@/components/chat-thread";
+import { OrderContext } from "@/components/order-context";
 import {
   api,
   ApiError,
-  type Job,
+  names,
   openRoom,
   resetRoom,
-  type Result,
   type RoomState,
-  run,
+  type Server,
   type Slug,
-  type Submission,
 } from "@/lib/subsplit";
-
-function message(error: unknown) {
-  if (error instanceof ApiError) {
-    if (error.status === 409)
-      return "A bill is already in progress. Finish it with the original details.";
-    if (error.status === 413) return "Choose a file under 10 MB.";
-    if (error.status === 415)
-      return "This file type isn’t supported. Try a photo or PDF.";
-    if ([404, 422, 502].includes(error.status)) return error.message;
-  }
-  return "We couldn’t reach SubSplit. Check your connection and try again.";
-}
+import {
+  applyEvent,
+  quoteInput,
+  selections,
+  streamTurn,
+  type Media,
+  type RequestBody,
+  type Turn,
+} from "@/lib/chat";
+import "./chat.css";
 
 const titles = {
-  group: "My group",
-  reset: "Reset group?",
-  split: "Split a bill",
+  group: "My Group & Cards",
+  reset: "Reset demo?",
   receipt: "Bill details",
-  declined: "Bill unpaid",
-  about: "How it works",
+  servers: "MCP Servers",
+  context: "Group & Order Details",
 };
 type View = keyof typeof titles;
+type Draft = Omit<
+  RequestBody,
+  "requested_by_slug" | "idempotency_key" | "mode"
+>;
 const retryKey = (id: string) => "subsplit.retry." + id;
+const friends = Object.keys(names) as Slug[];
+function message(e: unknown) {
+  return e instanceof ApiError
+    ? e.message
+    : "We couldn’t reach SubSplit. Check your connection and try again.";
+}
 
 export default function Home() {
-  const [state, update] = useState<RoomState | null>(null);
-  const [result, show] = useState<Result | null>(null);
+  const [room, update] = useState<RoomState | null>(null);
+  const [servers, setServers] = useState<Server[]>([]);
+  const [view, open] = useState<View | null>(null);
+  const [bills, showBills] = useState(false);
   const [selected, select] = useState("");
-  const [view, setView] = useState<View | null>(null);
   const [persona, switchTo] = useState<Slug>("you");
-  const [draft, setDraft] = useState<Submission | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [retry, setRetry] = useState<RequestBody | null>(null);
+  const [editing, dirty] = useState(false);
   const [error, warn] = useState("");
-  const [retry, setRetry] = useState<Job | null>(null);
   const [attempt, reconnect] = useState(0);
-  const [offline, setOffline] = useState(false);
-  const locked = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const roomId = room?.room.id;
+  const path = "/" + roomId;
+  const pending = room?.transactions.find((t) => t.status === "PENDING");
+  const resume = !!retry || !!pending;
+  const disabled = busy || !room || resume;
+  const last = turns.at(-1);
+  const panel = last?.panel;
+  const paid = last?.blocks.some((b) => b.type === "receipt_card");
+  const preview = last?.blocks.find(
+    (b) => b.type === "offer_comparison",
+  )?.preview;
+  const custom = last?.blocks.find((b) => b.type === "split_editor")?.custom;
+  const tx = room?.transactions.find((t) => t.id === selected);
+  const unpaid = new Set(
+    room?.splits
+      .filter(
+        (s) =>
+          s.status === "PENDING" ||
+          (!s.is_payer && s.status !== "SETTLED" && s.share_paise > 0),
+      )
+      .map((s) => s.transaction_id),
+  ).size;
 
   useEffect(() => {
     let active = true;
     openRoom()
-      .then((data) => {
+      .then(async (data) => {
         if (!active) return;
         update(data);
-        const saved = sessionStorage.getItem(retryKey(data.room.id));
-        const unfinished = data.transactions.find(
-          (t) => t.status === "PENDING",
-        );
-        const requester = data.agents.find(
-          (a) => a.id === unfinished?.requested_by_agent_id,
-        );
-        if (requester) switchTo(requester.slug);
-        if (!saved) return;
-        const job: Job = JSON.parse(saved);
-        if (
-          data.transactions.some(
-            (t) => t.idempotency_key === job.key && t.status === "PAID",
-          )
-        ) {
-          sessionStorage.removeItem(retryKey(data.room.id));
-        } else {
-          switchTo(job.requester);
-          setRetry(job);
+        const key = retryKey(data.room.id);
+        const saved = sessionStorage.getItem(key);
+        if (saved) {
+          const body: RequestBody = JSON.parse(saved);
+          if (
+            body.mode === "checkout" &&
+            !data.transactions.some(
+              (t) =>
+                t.status === "PAID" &&
+                t.idempotency_key === body.idempotency_key,
+            )
+          ) {
+            switchTo(body.requested_by_slug);
+            setRetry(body);
+          } else sessionStorage.removeItem(key);
         }
+        const list = await api<Server[]>("/" + data.room.id + "/mcp");
+        if (active) setServers(list);
       })
-      .catch(() => {
-        if (active) setOffline(true);
+      .catch((e) => {
+        if (active) warn(message(e));
       });
     return () => {
       active = false;
@@ -94,288 +122,480 @@ export default function Home() {
   }, [attempt]);
 
   async function action(task: () => Promise<void>) {
-    if (locked.current) return false;
-    locked.current = true;
+    if (lock.current) return false;
+    lock.current = true;
     setBusy(true);
     warn("");
     try {
       await task();
       return true;
-    } catch (error) {
-      warn(message(error));
+    } catch (e) {
+      warn(message(e));
       return false;
     } finally {
-      locked.current = false;
+      lock.current = false;
       setBusy(false);
     }
   }
-
-  const roomId = state?.room.id;
-  const pending = state?.transactions.find((t) => t.status === "PENDING");
-  const resume = !!retry || !!pending;
-  const tx = state?.transactions.find((t) => t.id === selected);
-
-  function open(next: View | null) {
+  function clear() {
+    setTurns([]);
+    dirty(false);
+    showBills(false);
+    open(null);
     warn("");
-    if (next !== "declined" && next !== "split") setDraft(null);
-    setView(next);
   }
-  const split = () => open("split");
-  const group = () => open("group");
-
-  function send(job: Job) {
-    if (!roomId) return;
+  function navigate(toBills: boolean) {
+    if (toBills) dirty(false);
+    showBills(toBills);
+    open(null);
+  }
+  async function refreshServers() {
+    setServers(await api<Server[]>(path + "/mcp"));
+  }
+  function run(body: RequestBody, label: string, media?: Media) {
+    if (!roomId || lock.current) return;
+    const checkout = body.mode === "checkout";
     const key = retryKey(roomId);
+    const id = crypto.randomUUID();
+    const turn: Turn = {
+      id,
+      user: label,
+      persona: body.requested_by_slug,
+      steps: [],
+      reply: "",
+      blocks: [],
+    };
+    open(null);
+    showBills(false);
+    dirty(false);
+    setTurns((all) => [...all, turn]);
+    const change = (updateTurn: (t: Turn) => Turn) =>
+      setTurns((all) => all.map((t) => (t.id === id ? updateTurn(t) : t)));
     void action(async () => {
-      if (job.input.kind === "run")
-        sessionStorage.setItem(key, JSON.stringify(job));
+      if (checkout) sessionStorage.setItem(key, JSON.stringify(body));
+      let uncertain = checkout;
       try {
-        const response = await run(roomId, job);
-        const snapshot = await api<RoomState>("/" + roomId);
-        update(snapshot);
-        setDraft(response.status === "REFUSED" ? job.input : null);
-        show(response);
-        select(response.transaction?.id ?? "");
-        setRetry(null);
-        sessionStorage.removeItem(key);
-        open(response.status === "PAID" ? "receipt" : "declined");
-      } catch (error) {
-        const latest = await api<RoomState>("/" + roomId).catch(() => null);
-        if (latest) update(latest);
-        const known = latest?.transactions.find(
-          (t) => t.idempotency_key === job.key,
+        const status = await streamTurn(
+          roomId,
+          body,
+          (event) => {
+            change((t) => applyEvent(t, event));
+            if (event.kind === "side_panel") {
+              const { agents, balances } = event.data;
+              update((old) => (old ? { ...old, agents, balances } : old));
+            }
+          },
+          media,
         );
-        if (known?.status === "PAID") {
-          select(known.id);
-          show(null);
-          setRetry(null);
-          sessionStorage.removeItem(key);
-          open("receipt");
-          return;
-        }
-        if (
-          (latest && !known) ||
-          (error instanceof ApiError && error.status < 500)
-        ) {
-          setRetry(null);
-          sessionStorage.removeItem(key);
-        } else setRetry(job);
-        throw error;
+        uncertain = checkout && status === "ERROR";
+      } catch (e) {
+        change((t) => ({ ...t, error: message(e), finished: true }));
       }
-    });
-  }
-  function submit(input: Submission) {
-    send({
-      input,
-      requester: persona,
-      key: pending?.idempotency_key ?? crypto.randomUUID(),
-    });
-  }
-
-  function reset() {
-    if (!roomId) return;
-    void action(async () => {
-      const fresh = await resetRoom(roomId);
-      sessionStorage.removeItem(retryKey(roomId));
-      update(fresh);
-      show(null);
+      if (!checkout) return;
+      const snapshot = await api<RoomState>(path).catch(() => null);
+      if (snapshot) update(snapshot);
+      const known = snapshot?.transactions.find(
+        (t) => t.idempotency_key === body.idempotency_key,
+      );
+      // A lost response can arrive while the original worker still holds the
+      // room lock. Reuse its key until a fresh snapshot resolves the outcome.
+      if (known?.status === "PENDING" || (uncertain && !snapshot)) {
+        setRetry(body);
+        return;
+      }
       setRetry(null);
-      select("");
-      switchTo("you");
-      open(null);
+      sessionStorage.removeItem(key);
+      if (known?.status === "PAID" && uncertain) {
+        select(known.id);
+        open("receipt");
+      }
+      if (known?.status === "PAID") await refreshServers();
     });
   }
-
-  function tryAgain() {
-    setOffline(false);
-    reconnect((n) => n + 1);
+  function send(
+    draft: Draft,
+    label = draft.message,
+    mode: RequestBody["mode"] = "chat",
+    media?: Media,
+  ) {
+    if (disabled) return;
+    run(
+      {
+        ...draft,
+        mode,
+        requested_by_slug: persona,
+        idempotency_key: crypto.randomUUID(),
+      },
+      label,
+      media,
+    );
   }
-  const connectionError =
-    "We couldn’t load your group. Check your connection and try again.";
-  const connection = offline ? (
-    <div className="text-center">
-      <p className="text-sm muted mb-4" role="alert">
-        {connectionError}
-      </p>
-      <button className="pill secondary compact" onClick={tryAgain}>
-        Reconnect
-      </button>
-    </div>
-  ) : (
-    <div
-      role="status"
-      className="flex justify-center items-center muted gap-2 text-sm"
-    >
-      <LoaderCircle size={18} className="animate-spin" />
-      Loading your group…
-    </div>
-  );
+  function submit(text: string, media?: Media) {
+    if (panel && preview && !paid && !media) {
+      const subset = friends.filter((s) =>
+        new RegExp("\\b" + s + "\\b", "i").test(text),
+      );
+      if (
+        /^(split|share|just|only|for|with)\b/i.test(text) &&
+        !/[₹\d]/.test(text) &&
+        subset.length
+      ) {
+        send(
+          { ...quoteInput(panel), participant_slugs: subset },
+          text,
+          "preview",
+        );
+        return;
+      }
+      const seats = text.toUpperCase().match(/\b[A-I]\d{1,2}\b/g);
+      if (seats && panel.cart[0]?.seats.length) {
+        send(
+          {
+            ...quoteInput(panel),
+            message: "Updated seats",
+            cart: [{ sku: panel.cart[0].sku, seats, quantity: seats.length }],
+          },
+          text,
+          "preview",
+        );
+        return;
+      }
+    }
+    send({ message: text }, text, "chat", media);
+  }
 
+  function reprice() {
+    if (panel && preview && !paid)
+      send(
+        {
+          ...quoteInput(panel),
+          custom_shares_paise: custom ? panel.shares_paise : undefined,
+        },
+        "Check offers again",
+        "preview",
+      );
+  }
+  async function patch(id: string, changes: Record<string, number | boolean>) {
+    const ok = await action(async () =>
+      update(
+        await api<RoomState>(
+          path + "/agents/" + id + "/mandate",
+          "PATCH",
+          changes,
+        ),
+      ),
+    );
+    if (ok) reprice();
+    return ok;
+  }
+  function toggle(slug: Slug) {
+    if (!panel || paid) return;
+    const included = panel.participants.includes(slug);
+    const people = included
+      ? panel.participants.filter((s) => s !== slug)
+      : [...panel.participants, slug];
+    if (people.length)
+      send(
+        { ...quoteInput(panel), participant_slugs: people },
+        (included ? "Remove " : "Include ") +
+          names[slug] +
+          (included ? " from the split" : " in the split"),
+        preview ? "preview" : "chat",
+      );
+  }
+  const actions: Actions = {
+    busy: disabled,
+    editing,
+    dirty,
+    group: () => open("group"),
+    change: (merchant, item) => {
+      if (!panel || paid) return;
+      const current = panel.cart.find((l) => l.sku === item.sku);
+      const others = panel.cart.filter((l) => l.sku !== item.sku);
+      const lines =
+        merchant === "district" || merchant === "travel"
+          ? []
+          : selections(others);
+      if (item.quantity) lines.push(item);
+      const name =
+        current?.name ??
+        servers
+          .find((s) => s.merchant === merchant)
+          ?.items?.find((i) => i.sku === item.sku)?.name ??
+        item.sku;
+      const label = item.quantity
+        ? item.seats.length
+          ? "Select " + item.seats.join(", ")
+          : item.quantity + " × " + name
+        : "Remove " + name;
+      if (!lines.length) {
+        send(
+          {
+            message: "Browse " + merchant,
+            participant_slugs: panel.participants,
+          },
+          label,
+        );
+        return;
+      }
+      send(
+        {
+          message: "Updated basket",
+          active_merchant: panel.active_merchant === "best" ? "best" : merchant,
+          cart: lines,
+          participant_slugs: panel.participants,
+        },
+        label,
+        "preview",
+      );
+    },
+    apply: (shares) => {
+      if (panel)
+        send(
+          { ...quoteInput(panel), custom_shares_paise: shares },
+          shares ? "Apply custom shares" : "Split evenly",
+          "preview",
+        );
+    },
+    checkout: () => {
+      if (!panel?.best_quote || !preview || paid || editing) return;
+      send(
+        {
+          ...quoteInput(panel),
+          custom_shares_paise: custom ? panel.shares_paise : undefined,
+          max_net_paise: panel.best_quote.net_paise,
+        },
+        "Checkout & Split",
+        "checkout",
+      );
+    },
+    confirm: (id, settle) =>
+      action(async () =>
+        update(
+          await api<RoomState>(
+            path + "/splits/" + id + "/confirm?settle=" + settle,
+            "POST",
+          ),
+        ),
+      ),
+  };
+  const context = room && last && (
+    <OrderContext
+      room={room}
+      turn={last}
+      panel={panel ?? (!last.finished ? turns.at(-2)?.panel : undefined)}
+      actions={actions}
+      patch={patch}
+      toggle={toggle}
+      bills={() => navigate(true)}
+    />
+  );
+  const composer = (
+    <Composer
+      disabled={disabled}
+      busy={busy}
+      send={submit}
+      group={() => open(last ? "context" : "group")}
+      people={panel?.participants ?? friends}
+    />
+  );
+  const landing = !bills && !last;
+  const alert = error && (
+    <Alert>
+      {error}{" "}
+      {!room && (
+        <button
+          className="underline"
+          onClick={() => {
+            warn("");
+            reconnect((n) => n + 1);
+          }}
+        >
+          Reconnect
+        </button>
+      )}
+    </Alert>
+  );
   return (
-    <main>
-      <HomeHero
-        room={state}
-        group={group}
-        about={() => open("about")}
-        split={split}
-        persona={persona}
-        change={switchTo}
-        resume={resume}
-      />
-      <section id="marketplace">
-        {state ? (
-          <Marketplace
-            key={state.room.id + "." + state.transactions.length}
-            room={state}
-            persona={persona}
-            submit={submit}
-            busy={busy}
-            resume={resume}
-            split={split}
-            error={view ? "" : error}
-            clearError={() => warn("")}
-          />
-        ) : (
-          connection
+    <main id="home" className={landing ? "hero-frame" : "app-shell"}>
+      <div className={landing ? "hero" : bills ? "ledger-page" : "workspace"}>
+        <Navigation
+          persona={persona}
+          change={switchTo}
+          group={actions.group}
+          reset={() => open("reset")}
+          bills={() => navigate(true)}
+          chat={() => navigate(false)}
+          servers={() => open("servers")}
+          resume={disabled}
+          isBills={bills}
+          unpaid={unpaid}
+          online={servers.filter((s) => s.health === "online").length}
+        />
+        {!view && error && <div className="notice">{alert}</div>}
+        {resume && (
+          <div className="notice">
+            <Alert>
+              One checkout needs attention.{" "}
+              {retry ? (
+                <button
+                  className="underline"
+                  disabled={busy}
+                  onClick={() => run(retry, "Resume checkout")}
+                >
+                  Retry same checkout
+                </button>
+              ) : (
+                "Resume it from the original tab."
+              )}
+            </Alert>
+          </div>
         )}
-      </section>
-      <section id="bills" className="bills">
-        {state ? (
-          <Bills
-            room={state}
-            split={split}
-            group={group}
-            select={(id) => {
-              select(id);
-              open("receipt");
-            }}
-          />
+        {bills ? (
+          room ? (
+            <section className="bills">
+              <Bills
+                room={room}
+                split={clear}
+                group={actions.group}
+                select={(id) => {
+                  select(id);
+                  open("receipt");
+                }}
+              />
+            </section>
+          ) : (
+            <LoaderCircle className="animate-spin mx-auto" />
+          )
+        ) : last && room ? (
+          <div className="workspace-grid">
+            <section className="conversation">
+              <div className="thread-tools">
+                <button onClick={clear} disabled={busy}>
+                  <SquarePen size={16} />
+                  New chat
+                </button>
+                <button
+                  onClick={() => open("context")}
+                  className="context-trigger"
+                >
+                  <PanelRightOpen size={16} />
+                  Group & order
+                </button>
+              </div>
+              <ChatThread
+                turns={turns}
+                room={room}
+                servers={servers}
+                actions={actions}
+              />
+              <div className="compose-bottom">
+                {composer}
+                <small>Sandbox checkout · No real charges or bookings</small>
+              </div>
+            </section>
+            <aside className="side">
+              <h2>Group & Order Details</h2>
+              {context}
+            </aside>
+          </div>
         ) : (
-          connection
+          <HomeHero
+            disabled={disabled}
+            servers={servers}
+            connect={() => open("servers")}
+            send={submit}
+          >
+            {composer}
+          </HomeHero>
         )}
-      </section>
-      <footer>
-        <Brand />
-        <button onClick={() => open("about")}>How it works</button>
-        <a href="#home" aria-label="Back to top" className="icon-button">
-          <ArrowUp size={18} />
-        </a>
-      </footer>
+      </div>
       {view && (
         <Dialog
           title={titles[view]}
           key={view}
           close={() => open(null)}
-          locked={busy}
+          locked={busy && view !== "context"}
+          wide={view === "servers"}
         >
-          {view === "about" && <HowItWorks split={split} />}
-          {view === "group" &&
-            (state ? (
-              <Group
-                room={state}
-                persona={persona}
-                busy={busy}
-                disabled={busy || resume}
-                reset={() => open("reset")}
-                patch={(id, delta) =>
-                  action(async () =>
-                    update(
-                      await api<RoomState>(
-                        "/" + roomId + "/agents/" + id + "/mandate",
-                        "PATCH",
-                        delta,
-                      ),
-                    ),
-                  )
-                }
-              />
-            ) : (
-              connection
-            ))}
-          {view === "reset" && (
+          {!room && !error && <LoaderCircle className="animate-spin mx-auto" />}
+          {view === "context" && context}
+          {room && view === "group" && (
+            <Group
+              room={room}
+              persona={persona}
+              disabled={disabled}
+              busy={busy}
+              reset={() => open("reset")}
+              patch={patch}
+            />
+          )}
+          {room && view === "servers" && (
+            <Marketplace
+              room={room.room.id}
+              servers={servers}
+              locked={disabled}
+              mutate={async (task) => {
+                const ok = await action(async () => {
+                  await task();
+                  await refreshServers();
+                });
+                if (ok) reprice();
+              }}
+            />
+          )}
+          {view === "reset" && room && (
             <>
-              <p className="muted">
-                This permanently deletes every bill, balance and card setting
-                for {state?.room.name} and starts a new group.
+              <p>
+                This permanently deletes all bills, balances and card settings
+                for {room.room.name}.
               </p>
-              <div className="flex gap-3 mt-6">
+              <div className="mt-5 flex gap-3">
                 <button
-                  className="pill secondary flex-1"
+                  className="pill secondary"
                   disabled={busy}
-                  onClick={group}
+                  onClick={() => open(null)}
                 >
                   Cancel
                 </button>
                 <button
-                  className="pill danger flex-1"
+                  className="pill danger"
                   disabled={busy}
-                  onClick={reset}
+                  onClick={() =>
+                    action(async () => {
+                      const fresh = await resetRoom(room.room.id);
+                      sessionStorage.removeItem(retryKey(room.room.id));
+                      setRetry(null);
+                      update(fresh);
+                      switchTo("you");
+                      clear();
+                      setServers(
+                        await api<Server[]>("/" + fresh.room.id + "/mcp"),
+                      );
+                    })
+                  }
                 >
-                  Reset group
+                  Reset Demo
                 </button>
               </div>
             </>
           )}
-          {view === "split" &&
-            (retry ? (
-              <>
-                <p className="muted">
-                  We lost the connection before we could confirm your bill.
-                  Retry to check its status and finish the same split.
-                </p>
-                {retry.input.kind === "run" && (
-                  <p className="my-4 font-medium wrap-anywhere">
-                    {retry.input.prompt}
-                  </p>
-                )}
-                {error && <Alert>{error}</Alert>}
-                <button
-                  className="pill primary mt-5 w-full"
-                  disabled={busy}
-                  onClick={() => send(retry)}
-                >
-                  {busy ? "Checking bill…" : "Retry split"}
-                </button>
-              </>
-            ) : (
-              <OrderRunner
-                busy={busy}
-                submit={submit}
-                draft={draft}
-                error={offline ? connectionError : error}
-                connected={!!state}
-                reconnect={offline ? tryAgain : undefined}
-                pending={!!pending}
-                persona={persona}
-              />
-            ))}
-          {view === "declined" && result && (
-            <Declined result={result} group={group} edit={split} />
-          )}
-          {view === "receipt" && tx && state && (
+          {view === "receipt" && tx && room && (
             <BillDetails
-              room={state}
+              room={room}
               tx={tx}
-              result={result}
-              busy={busy}
-              confirm={(id, settle) =>
-                action(async () =>
-                  update(
-                    await api<RoomState>(
-                      "/" +
-                        roomId +
-                        "/splits/" +
-                        id +
-                        "/confirm?settle=" +
-                        settle,
-                      "POST",
-                    ),
-                  ),
-                )
+              result={
+                turns
+                  .flatMap((t) => t.blocks)
+                  .filter((b) => b.type === "receipt_card")
+                  .find((b) => b.result.transaction?.id === tx.id)?.result ??
+                null
               }
+              busy={busy}
+              confirm={actions.confirm}
             />
           )}
-          {error && view !== "split" && <Alert>{error}</Alert>}
+          {alert}
         </Dialog>
       )}
     </main>

@@ -88,20 +88,10 @@ export type Result = {
   status: "PAID" | "REFUSED";
   transaction: Transaction | null;
   agent_events: Step[];
+  splits: Split[];
   audio_base64: string | null;
   reason: string | null;
 };
-export type Submission = (
-  | {
-      kind: "run";
-      prompt: string;
-      merchant?: string;
-      items?: Selection[];
-      max_net_paise?: number;
-    }
-  | { kind: "voice" | "receipt"; file: File }
-) & { participants?: Slug[] };
-export type Job = { input: Submission; requester: Slug; key: string };
 export const price = (paise: number) =>
   "₹" +
   (paise / 100).toLocaleString("en-IN", {
@@ -185,29 +175,6 @@ export async function resetRoom(id: string) {
   return openRoom();
 }
 
-export function run(id: string, job: Job) {
-  const options = {
-    requested_by_slug: job.requester,
-    idempotency_key: job.key,
-  };
-  const path = "/" + id + "/orders/" + job.input.kind;
-  if (job.input.kind === "run")
-    return api<Result>(path, "POST", {
-      ...options,
-      prompt: job.input.prompt,
-      merchant: job.input.merchant,
-      items: job.input.items,
-      max_net_paise: job.input.max_net_paise,
-      participant_slugs: job.input.participants,
-    });
-  const form = new FormData();
-  for (const [key, value] of Object.entries(options)) form.set(key, value);
-  for (const slug of job.input.participants ?? [])
-    form.append("participant_slugs", slug);
-  form.set("file", job.input.file);
-  return api<Result>(path, "POST", form);
-}
-
 export type Product = {
   sku: string;
   name: string;
@@ -220,6 +187,7 @@ export type Product = {
   available_seats: string[];
 };
 export type Server = {
+  url: string;
   merchant: string;
   name?: string;
   title?: string;

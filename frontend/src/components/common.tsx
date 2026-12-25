@@ -2,9 +2,14 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { Slug } from "@/lib/subsplit";
 
-export function Brand() {
+export function Brand({ onClick }: { onClick?: () => void }) {
   return (
-    <a className="brand" href="#home" aria-label="SubSplit home">
+    <a
+      className="brand"
+      href="#home"
+      onClick={onClick}
+      aria-label="SubSplit home"
+    >
       <span aria-hidden="true" />
       SubSplit
     </a>
@@ -26,11 +31,13 @@ export function Dialog({
   children,
   close,
   locked = false,
+  wide = false,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   locked?: boolean;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -40,7 +47,7 @@ export function Dialog({
   }, []);
   return (
     <dialog
-      className="sheet"
+      className={wide ? "sheet wide" : "sheet"}
       ref={ref}
       aria-labelledby="dialog-title"
       onCancel={(event) => {

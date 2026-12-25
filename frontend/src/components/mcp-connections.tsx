@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CirclePlus, Layers3 } from "lucide-react";
+import { CirclePlus, Layers3, Copy, Check } from "lucide-react";
 import { api, type Server } from "@/lib/subsplit";
 import { Widget } from "./mcp-widget";
 
@@ -14,6 +14,7 @@ export function Connections({
   mutate: (task: () => Promise<unknown>) => void;
   locked: boolean;
 }) {
+  const [copied, copy] = useState("");
   const [url, setUrl] = useState("");
   const [widget, show] = useState("");
   const configure = (data: object) => api("/" + room + "/mcp", "POST", data);
@@ -49,9 +50,38 @@ export function Connections({
               </button>
             </div>
             <div className="text-sm muted">
-              {server.health} · {server.transport} · {server.tools.length} tools
-              · {Object.keys(server.resources).length} widgets
+              <span className="health">
+                <i className={server.health} />
+                {server.health}
+              </span>{" "}
+              · {server.transport} · {server.tools.length} tools ·{" "}
+              {Object.keys(server.resources).length} widgets
             </div>
+            <div className="endpoint">
+              <code>{server.url}</code>
+              <button
+                className="icon-button small"
+                aria-label={"Copy " + server.merchant + " endpoint"}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(server.url);
+                    copy(server.url);
+                    window.setTimeout(() => copy(""), 2000);
+                  } catch {
+                    copy("manual");
+                  }
+                }}
+              >
+                {copied === server.url ? (
+                  <Check size={15} />
+                ) : (
+                  <Copy size={15} />
+                )}
+              </button>
+            </div>
+            {copied === "manual" && (
+              <small>Select the URL to copy it manually.</small>
+            )}
             <details>
               <summary>Tools &amp; resources</summary>
               {server.tools.map((tool) => (

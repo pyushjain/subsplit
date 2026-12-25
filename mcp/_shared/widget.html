@@ -149,6 +149,11 @@
           row(c.card_label, c.blocked || money(c.net_paise), c.coupon);
         for (const [code, discount] of Object.entries(data.offers || {}))
           row(code, money(data.gross_paise - discount), data.coupons[code]);
+        if (offer && data.checkout) {
+          const confirm = el("button", "Checkout & Split");
+          confirm.onclick = () => parent.postMessage({method: "subsplit/checkout"}, "*");
+          panel.append(confirm);
+        }
         if (data.net_paise !== undefined) {
           row(data.coupon, "−" + money(data.discount_paise));
           row("Paid", money(data.net_paise), data.receipt_ref);
@@ -253,6 +258,10 @@
         render(data);
       }
     });
+    new ResizeObserver(() => parent.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/size-changed",
+      params: {height: document.body.getBoundingClientRect().height}
+    }, "*")).observe(document.body);
     render();
   </script>
 </html>
