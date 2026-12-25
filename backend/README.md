@@ -2,7 +2,7 @@
 
 [Judge walkthrough](../README.md#judge-walkthrough) · [Local setup](../README.md#run-locally) · [Interactive API reference](http://localhost:8000/docs)
 
-FastAPI coordinates four money agents, a local merchant and a Supabase ledger. Run commands on this page from `backend/`. After configuring [.env.example](.env.example) as `.env`, start the development server with `uv run backend`. It listens on `127.0.0.1:8000`.
+FastAPI coordinates four money agents, five sandbox merchants and a Supabase ledger. Run commands on this page from `backend/`. After configuring [.env.example](.env.example) as `.env`, start the development server with `uv run backend`. It listens on `127.0.0.1:8000`.
 
 ## Reproduce a split
 
@@ -56,6 +56,11 @@ curl -fsS -X DELETE "$api/rooms/${room:?Create a test room first}"
 | Method and path | Purpose |
 | --- | --- |
 | `GET` room root | Read profiles, transactions, shares, trace events and simplified balances. |
+| `GET /mcp` | List installed merchants, transports, health, capabilities, widgets, deals and remaining stock. |
+| `POST /mcp` | Toggle `{"merchant":"swiggy","enabled":false}` or connect `{"url":"https://example.com/mcp"}`. |
+| `PATCH /mcp/{merchant}/stock/{sku}` | Set available units with `{"stock":12}`. The server protects reserved seats. |
+| `GET /mcp/{merchant}/widget/{resource_name}` | Read listed HTML using the resource key returned by `GET /mcp`. |
+| `POST /orders/preview` | Check stock, get quotes and evaluate local eligibility without calling checkout or reserving inventory. |
 | `POST /orders/run` | Submit JSON with `prompt` and optional order settings. |
 | `POST /orders/voice` | Multipart `file` with WebM, WAV, Ogg, MP4, MP3 or FLAC audio. |
 | `POST /orders/receipt` | Multipart `file` with JPEG, PNG, WebP or PDF data. Both upload routes accept up to 10 MiB. |
@@ -69,7 +74,7 @@ The order options are `requested_by_slug` (default `you`), `participant_slugs`, 
 
 ## How approval works
 
-The [seed data](src/backend/services/orchestrator.py) and [merchant rules](../mcp/zomato_offers/server.py) define these fictional offers. The offer ceiling limits the discount. The auto-pay limit applies to the whole discounted charge when paying and to the individual amount when reviewing a share.
+These examples use the [seed data](src/backend/services/orchestrator.py) and [Zomato rates](../mcp/_shared/offers.py) for a ₹2,000 food bill. The offer ceiling limits the discount. The auto-pay limit applies to the whole discounted charge when paying and to the individual amount when reviewing a share.
 
 | Profile | Card code | Discount | Auto-pay limit | Spoken summary |
 | --- | --- | --- | --- | --- |
@@ -78,24 +83,56 @@ The [seed data](src/backend/services/orchestrator.py) and [merchant rules](../mc
 | Priya | `AXIS_ACE` | 10% up to ₹200 | ₹1,500 | Telugu |
 | Arjun | `KIWI_UPI` | 5% up to ₹100 | ₹500 | English |
 
-1. The [Sarvam adapter](src/backend/services/sarvam.py) validates intent, including one explicit numeric price. Receipt extraction uses the final payable amount. A service charge is never added a second time.
-2. The merchant rounds discounts down to whole paise. The orchestrator ranks shared offers by discount. The receiver checks availability, card capacity, blocked categories, automatic approval limits and daily spend. Alcohol is blocked by default. Each profile starts with a ₹5,000 daily limit and a ₹5,000 monthly card cap, measured in India time.
+1. For a bill, the [Sarvam adapter](src/backend/services/sarvam.py) validates one explicit numeric price. For a new booking, the [catalog resolver](src/backend/services/shopping.py) prices selected products in integer paise. Receipt extraction uses the final payable amount. A service charge is never added a second time.
+2. The merchant rounds discounts down to whole paise. The orchestrator ranks each merchant’s best coupon for each shared card by net cost. The receiver checks availability, card capacity, blocked categories, automatic approval limits and daily spend. New groups block alcohol and tobacco by default. Existing mandates stay unchanged. Each profile starts with a ₹5,000 daily limit and a ₹5,000 monthly card cap, measured in India time.
 3. A hard violation overrides any [Prism](https://docs.sarvam.ai/api/token-factory/decisions-api) decision. If Prism is unavailable and local rules pass, the sandbox approves with `source=local` and null confidence. A payer verdict of `FLAGGED` or `DISPUTED` tries the next candidate. If all fail, the API returns `REFUSED` with trace events and no transaction.
 4. An approval creates a `PENDING` reservation and saves its plan. Only the selected payer opens the [vault](src/backend/services/vault.py). The merchant returns a repeatable receipt. The [ledger](src/backend/services/ledger.py) allocates leftover paise in You, Bobby, Priya, Arjun order among participants.
 5. Agents review shares concurrently. Approved shares start as `CONFIRMED`. Other shares stay `PENDING` for manual review. Once checkout is `PAID`, both kinds count toward balances. `SETTLED` removes a share from the calculation. The ledger offsets debts across bills and chooses a minimum set of transfers for this four-person group.
 
 ### Recovery and boundaries
 
-- Send a unique retry key per new bill. For an interrupted request, reuse the key, route, requester, exact prompt or file bytes, participants in the same order and any JSON-RPC target. You can change `include_audio`. A different bill with a reserved key returns HTTP 409.
+- Send a unique retry key per new bill. For an interrupted request, reuse the key, route, requester, exact prompt or file bytes, participants in the same order, marketplace fields and any JSON-RPC target. You can change `include_audio`. A different bill with a reserved key returns HTTP 409.
 - Use one API worker. A process-local room lock serializes changes. Supabase writes span multiple requests. The stored reservation, stable receipt, unique room/key pair and unique transaction/participant pair support retries. Finish pending work before changing mandates.
 - The vault uses AES-256-GCM with a fresh nonce and binds each sandbox secret to its owner, card ID and card code. The payer's token is scoped to the room, transaction, merchant and net amount. The MCP client signs checkout arguments for that session.
 - This demo uses the room UUID for access and local spending rules inspired by AP2. Production would require user authentication, database access policies, signed mandates, a payment provider and coordination across workers.
 
-### Add a merchant
+### Marketplace contract
 
-Place a trusted `mcp/<merchant>_offers/server.py` beside the [Zomato example](../mcp/zomato_offers/server.py). The [registry](src/backend/services/mcp_client.py) discovers it and launches it via the backend Python interpreter over stdio. Keep the repository layout intact.
+For upgrades run [marketplace.sql](../supabase/marketplace.sql) in the Supabase SQL editor. Fresh installs already have the columns in [schema.sql](../supabase/schema.sql). The API stores room settings and remote registrations in `rooms.marketplace`. Each transaction’s `purchase` records its item prices, quantities, seats, coupon and comparisons. Remaining stock comes from the room capacity minus pending and paid purchases. Run one API worker so the same room lock covers inventory edits, checkout and recovery.
 
-Implement the two structured MCP tools. Have `get_offers` return `{"offers":{"CARD_CODE":10000}}` with discounts in paise. In `sandbox_checkout`, verify the quote and session proof, then return a repeatable `receipt_ref` and matching `net_paise`. Extend the fallback parser's merchant list and the web input controls for a new merchant.
+Use the same JSON shape for preview and checkout. The API accepts a prompt alone, or a structured basket with `merchant` and `items`. Use `best` for comparable Zomato and Swiggy products. Prices and discounts come from the servers. For a specific seat selection, send the same seat IDs during checkout. The optional `max_net_paise` prevents a more expensive fallback. A preview never holds seats. Checkout repeats availability, pricing and approval checks.
+
+```json
+{
+  "prompt": "Book Dune for 3 members",
+  "merchant": "district",
+  "items": [{"sku":"film-0-classic","quantity":3,"seats":["A1","A2","A3"]}],
+  "participant_slugs": ["you","bobby","priya"],
+  "max_net_paise": 70000,
+  "idempotency_key": "movie-1",
+  "include_audio": false
+}
+```
+
+The [registry](src/backend/services/mcp_client.py) launches trusted `mcp/*_offers/server.py` programs over stdio. The [shared implementation](../mcp/_shared/server.py) exposes three tools linked by `_meta.ui.resourceUri` to `text/html;profile=mcp-app` resources.
+
+| Tool | Result |
+| --- | --- |
+| `search_catalog(query, category)` | Products, stock, seats and deal terms. The backend caches these public manifests for five minutes and overlays room reservations at read time. |
+| `get_offers(gross_paise, category, items)` | All applicable exclusive coupons plus the best discount and coupon by card. A priced basket must match its SKU prices and seat tier. |
+| `sandbox_checkout(...)` | Rechecks the quote and signed checkout arguments, then returns the repeatable receipt. The API records the booking in the group ledger. |
+
+Each merchant ships a cart, basket, tickets or booking resource, plus `offer-card` and `receipt-card`. Local widgets can suggest basket selections. The API validates the selections again. To add inventory or change discounts, edit the [catalog](../mcp/_shared/catalog.py) or [offers](../mcp/_shared/offers.py) and restart the API. Only reuse a SKU across merchants for equivalent products.
+
+Remote connections are read-only. The API lists tools and reads listed HTML resources, with no vault or payment access. Use public HTTPS endpoints without authentication, query strings or fragments. The client pins a checked address per session, rejects redirects and limits response sizes. The UI runs inline scripts in a sandboxed iframe. Apps requiring external assets, OAuth, host tool calls or network access need additional integration.
+
+To test Streamable HTTP locally, run this from `backend/` in a second terminal.
+
+```bash
+uv run python ../mcp/swiggy_offers/server.py --http 8101
+```
+
+Set `MCP_LOCAL_BRIDGE=http://127.0.0.1:8101/mcp` in the local backend environment, restart the API, then paste that exact URL under **Marketplace → MCP servers**. Leave the setting empty on a hosted API. The local stdio Swiggy adapter remains responsible for payments.
 
 ## Verification
 

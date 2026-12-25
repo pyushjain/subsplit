@@ -8,7 +8,25 @@ Four friends are about to split a ₹2,000 dinner. Paying with your own card wou
 
 In this example, picking Bobby saves the group **an extra ₹200** over your card. Each friend owes ₹425 for dinner instead of ₹475.
 
-> **Sandbox only.** The four profiles, card offers and Zomato checkout are simulated. No money moves and no food is ordered. Use fictional details only. The live app can send text, audio and receipts to Sarvam.
+> **Sandbox only.** All profiles, catalogs, inventory, offers and checkouts are simulated. No money moves and no food is ordered. Use fictional details only. The live app can send text, audio and receipts to Sarvam.
+
+## Try the marketplace locally
+
+Open **Marketplace** after [local setup](#run-locally). For an existing database, apply [marketplace.sql](supabase/marketplace.sql) first. Use **Shop** to describe a purchase or build a basket. Check the selected items, friends and card quotes before **Checkout & split**. With a fresh room and local approval rules, try these examples.
+
+| Prompt or selection | Expected result |
+| --- | --- |
+| `Book Dune for 3 members` | District selects A1–A3 at ₹350 each. Priya’s Axis BOGO saves ₹350. The group splits ₹700. Select recliners in the seat map to try the SBI offer instead. |
+| `Order ₹2,000 biryani for all 4` | Four portions cost ₹2,000 at both stores. Bobby’s Swiggy HDFC saves ₹420 on Swiggy, beating Zomato by ₹120. |
+| `Book a table for 4 on Swiggy Dineout` | A dinner booking is priced per guest. Dineout coupons apply to dining. |
+| `Blinkit 2 chips and 1 salsa` | The receipt lists both products. Try adding beer or cigarettes to see the new room’s blocked categories. |
+| `Get an airport cab for all 4` | One fare covers all four friends. The SBI airport coupon takes ₹238 off ₹1,190. |
+
+![Marketplace showing three selected Dune seats, the winning BOGO and the group total](docs/marketplace.png)
+
+- **Inventory** changes remaining quantities for this room. Paid and pending reservations take stock once. Rooms have independent supplies.
+- **MCP servers** lets you enable stores, inspect tools, open widgets and connect public HTTPS Streamable HTTP apps. Custom apps support discovery and self-contained widgets only. See the [API guide](backend/README.md#marketplace-contract) for the optional local bridge.
+- Catalog prompts use product names, aliases and quantities. A group size without names picks the requester first, then friends in room order. Use **Back to basket** to change the participants. Unsupported items need a different listing. **Split a bill** remains available for an existing total.
 
 ## Judge walkthrough
 
@@ -42,14 +60,14 @@ Use **New bill** after the first split. On mobile, **My group** and **My bills**
 
 ### What to do and what to avoid
 
-- **Use Zomato and one clear total.** For text, include digits and a currency marker, such as `Zomato ₹1,200 for You, Bobby, Priya`. Multiple prices can be ambiguous. Zomato is the only merchant adapter.
+- **Use one clear total for an existing bill.** For example, enter `Zomato ₹1,200 for You, Bobby, Priya`. To compare delivery platforms, choose **Best price across marketplace**.
 - **Choose who shares the cost.** All four agents can still offer to pay, even if someone is outside the split. Turn off **Share card offers** to keep a card out of the comparison. A frozen shared card still appears for evaluation and can be declined.
 - **Keep data fictional.** Don't enter card numbers, payment credentials, addresses or real bills. Keep the room ID private. Anyone with it can operate that room, including switching profiles and deleting the group.
 - **Retry the same bill after an interruption.** Use **Resume split** or **Retry split** when offered. Keep the tab open for voice and uploads. Don't change the group or start another order while checkout is pending.
 
 ## Where Sarvam AI is used
 
-The [Sarvam integration](backend/src/backend/services/sarvam.py) handles language, document extraction and payment review. The [merchant](mcp/zomato_offers/server.py) calculates discounts and the [ledger](backend/src/backend/services/ledger.py) divides integer paise. A model cannot override a spending limit.
+The [Sarvam integration](backend/src/backend/services/sarvam.py) handles language, document extraction and payment review. The [merchant servers](mcp/_shared/offers.py) calculate discounts and the [ledger](backend/src/backend/services/ledger.py) divides integer paise. A model cannot override a spending limit.
 
 | Sarvam product | How to exercise it | Evidence in the app |
 | --- | --- | --- |
@@ -65,15 +83,15 @@ The [Sarvam integration](backend/src/backend/services/sarvam.py) handles languag
 ## How a bill moves through the system
 
 1. The [Next.js client](frontend/README.md) sends the bill to [FastAPI](backend/src/backend/api/routes/rooms.py). Each submission carries a retry key.
-2. The [orchestrator](backend/src/backend/services/orchestrator.py) requests offers from a local MCP server and asks [four in-process agents](backend/src/backend/services/a2a.py) for shared perks. Agents expose offer metadata and remaining capacity. Card secrets stay in the [vault](backend/src/backend/services/vault.py).
-3. Candidates are tried in order of savings. Only an `AUTO_APPROVED` payer can reserve a payment. If everyone declines, the trace explains why and the ledger stays unchanged.
+2. The [orchestrator](backend/src/backend/services/orchestrator.py) requests offers from matching enabled merchants in parallel and asks [four in-process agents](backend/src/backend/services/a2a.py) for shared perks. Agents expose offer metadata and remaining capacity. Card secrets stay in the [vault](backend/src/backend/services/vault.py).
+3. Candidates are tried from lowest to highest net price. Only an `AUTO_APPROVED` payer can reserve a payment. If everyone declines, the trace explains why and the ledger stays unchanged.
 4. The merchant issues a repeatable sandbox receipt. The API records the shares and decisions in [Supabase](supabase/schema.sql). Across bills, offsetting debts reduce the number of repayments.
 
 See the [backend guide](backend/README.md) for the offer table, retry rules, JSON-RPC examples and merchant interface.
 
 ## Run locally
 
-Use Python 3.12+, uv, Node.js 22+ and npm. Keep `backend/` and `mcp/` side by side. The API launches the merchant itself.
+Use Python 3.12+, uv, Node.js 22+ and npm. Keep `backend/` and `mcp/` side by side. The API launches the local merchant servers itself.
 
 ```bash
 git clone https://github.com/pyushjain/subsplit.git
@@ -82,7 +100,7 @@ cd subsplit
 
 ### 1. Prepare the API
 
-Use a private Supabase test project. Run [schema.sql](supabase/schema.sql) **once** in the SQL editor of an empty project. Skip this step if the six tables already exist. The script creates tables without access policies. Restrict table access to the backend service role before use.
+Use a private Supabase test project. Run [schema.sql](supabase/schema.sql) **once** in the SQL editor of an empty project. If the six tables already exist, run only [marketplace.sql](supabase/marketplace.sql). The script creates tables without access policies. Restrict table access to the backend service role before use.
 
 ```bash
 cd backend
