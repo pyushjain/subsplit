@@ -1,4 +1,4 @@
-"""One sandbox commerce contract, exposed via stdio or a loopback HTTP bridge."""
+"""One sandbox commerce contract, exposed via stdio, Streamable HTTP or memory."""
 
 import argparse
 import hashlib
@@ -6,12 +6,17 @@ import hmac
 import json
 import os
 import re
+from contextvars import ContextVar
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
 from .catalog import catalog
 from .offers import DEALS, quote
+
+# Internal MCP sessions inherit this one-call key. Public HTTP requests cannot
+# provide it via headers or tool arguments. Standalone CLI servers use the env.
+session_key: ContextVar[bytes | None] = ContextVar("commerce_session_key", default=None)
 
 WIDGETS = {
     "zomato": ("cart", "Food & Gold dining", "#bb2041"),
@@ -23,7 +28,7 @@ WIDGETS = {
 MIME = "text/html;profile=mcp-app"
 
 
-def create(name: str) -> MCPServer:
+def create(name: str, *, hosted: bool = False) -> MCPServer:
     server = MCPServer(name + "-offers", log_level="WARNING")
     widget, title, color = WIDGETS[name]
     products = {p["sku"]: p for p in catalog(name)}
@@ -115,9 +120,14 @@ def create(name: str) -> MCPServer:
             coupon,
         ]
         message = json.dumps(scope, sort_keys=True).encode()
-        expected = hmac.digest(
-            bytes.fromhex(os.environ["COMMERCE_SESSION_KEY"]), message, "sha256"
-        ).hex()
+        key = (
+            session_key.get()
+            if hosted
+            else bytes.fromhex(os.getenv("COMMERCE_SESSION_KEY", ""))
+        )
+        if not key:
+            raise ValueError("Missing checkout authorization")
+        expected = hmac.digest(key, message, "sha256").hex()
         if not re.fullmatch("[0-9a-f]{64}", token) or not hmac.compare_digest(
             expected, proof
         ):

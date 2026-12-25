@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from backend.models.schemas import Agent, Category, Input, Paise, Slug
 from backend.services import sarvam
-from backend.services.mcp_client import StdioCommerce
+from backend.services.mcp_client import Commerce
 from backend.services.store import Store
 from backend.services.vault import Vault
 
@@ -92,7 +92,7 @@ class MoneyAgent:
         )
 
     def delegate_checkout(
-        self, request: Delegate, reserve: Callable, adapter: StdioCommerce
+        self, request: Delegate, reserve: Callable, adapter: Commerce
     ) -> dict:
         profile = self.profile
         amount = request.gross_paise - request.discount_paise
@@ -113,7 +113,7 @@ class MoneyAgent:
             result["latency_ms"] = sarvam.elapsed(start)
         return result
 
-    def checkout(self, tx: dict, adapter: StdioCommerce) -> str:
+    def checkout(self, tx: dict, adapter: Commerce) -> str:
         scope = f"{tx['room_id']}:{tx['id']}:{tx['merchant']}:{tx['net_paise']}"
         token = Vault().authorize(
             self.store, str(self.profile.id), self.card["id"], scope

@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_service_key: str = ""
     vault_master_key: str = ""
+    public_api_url: str = "http://localhost:8000"
     mcp_local_bridge: str = ""
 
 

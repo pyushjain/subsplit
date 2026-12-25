@@ -15,6 +15,7 @@ from pathlib import Path
 
 from mcp import ClientSession, MCPError
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.shared.memory import create_client_server_memory_streams
 from mcp.types import CallToolResult, PaginatedRequestParams
 from pydantic import BaseModel, Field
 
@@ -23,6 +24,9 @@ from backend.services.remote import remote_streams
 from backend.services.sarvam import InputError
 
 ROOT = Path(__file__).resolve().parents[4] / "mcp"
+sys.path.append(str(ROOT))
+from _shared.server import WIDGETS, create, session_key
+
 MIME = "text/html;profile=mcp-app"
 
 
@@ -168,21 +172,9 @@ class RemoteServer(Server):
         return remote_streams(self.url)
 
 
-class StdioCommerce(Server):
-    def __init__(self, merchant: str, script: Path, timeout: float = 12):
-        super().__init__(merchant, timeout)
-        self.script = script
-        self._manifest = None
-        self._expires = 0
-
-    def streams(self, key):
-        return stdio_client(
-            StdioServerParameters(
-                command=sys.executable,
-                args=[str(self.script)],
-                env={"COMMERCE_SESSION_KEY": (key or secrets.token_bytes(32)).hex()},
-            )
-        )
+class Commerce(Server):
+    _manifest = None
+    _expires = 0
 
     async def describe(self):
         # Only cache public catalog data, never room stock, authorizations or quotes.
@@ -268,18 +260,54 @@ class StdioCommerce(Server):
         return receipt
 
 
-@lru_cache
-def registry() -> dict[str, StdioCommerce]:
-    return {
-        name: StdioCommerce(name, path)
-        for path in sorted(ROOT.glob("*_offers/server.py"))
-        if re.fullmatch(
-            r"[a-z][a-z0-9_]*", name := path.parent.name.removesuffix("_offers")
+class StdioCommerce(Commerce):
+    def __init__(self, merchant: str, script: Path, timeout: float = 12):
+        super().__init__(merchant, timeout)
+        self.script = script
+
+    def streams(self, key):
+        return stdio_client(
+            StdioServerParameters(
+                command=sys.executable,
+                args=[str(self.script)],
+                env={"COMMERCE_SESSION_KEY": (key or secrets.token_bytes(32)).hex()},
+            )
         )
-    }
 
 
-def commerce_for(merchant: str) -> StdioCommerce:
+class HostedCommerce(Commerce):
+    def __init__(self, merchant: str):
+        super().__init__(merchant)
+        self.server = create(merchant, hosted=True)
+
+    @asynccontextmanager
+    async def streams(self, key):
+        # Each worker thread owns its own asyncio loop. Open a fresh protocol
+        # session over memory, sharing the long-lived server and tool registry.
+        server = self.server._lowlevel_server
+        token = session_key.set(key)
+        try:
+            async with (
+                create_client_server_memory_streams() as (client, transport),
+                asyncio.TaskGroup() as tasks,
+            ):
+                task = tasks.create_task(
+                    server.run(*transport, server.create_initialization_options())
+                )
+                try:
+                    yield client
+                finally:
+                    task.cancel()
+        finally:
+            session_key.reset(token)
+
+
+@lru_cache
+def registry() -> dict[str, HostedCommerce]:
+    return {name: HostedCommerce(name) for name in WIDGETS}
+
+
+def commerce_for(merchant: str) -> HostedCommerce:
     if adapter := registry().get(merchant):
         return adapter
     raise CommerceError("Unsupported merchant")

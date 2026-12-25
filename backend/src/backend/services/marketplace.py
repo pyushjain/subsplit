@@ -4,6 +4,7 @@ import asyncio
 from collections import Counter, defaultdict
 from hashlib import sha256
 
+from backend.core.config import get_settings
 from backend.models.schemas import Line, Selection
 from backend.services.mcp_client import (
     CommerceError,
@@ -125,7 +126,10 @@ class Marketplace:
                 "merchant": key,
                 "enabled": enabled,
                 "health": health,
-                "transport": "streamable-http" if remote else "stdio",
+                "transport": "streamable-http",
+                "url": server.url
+                if remote
+                else f"{get_settings().public_api_url.rstrip('/')}/mcp/{key}",
             }
 
         return await asyncio.gather(*(entry(k, v) for k, v in self.servers.items()))
