@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.api.errors import register_errors
+from backend.api.routes import a2a, rooms
 from backend.api.routes.health import router as health_router
 from backend.core.config import get_settings
 
@@ -18,6 +20,9 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health_router)
+    app.include_router(rooms.router, prefix=settings.api_prefix)
+    app.include_router(a2a.router, prefix=settings.api_prefix)
+    register_errors(app)
     return app
 
 

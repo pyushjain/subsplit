@@ -60,8 +60,10 @@ source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "mcp" },
     { name = "pydantic-settings" },
+    { name = "python-multipart" },
     { name = "sarvamai" },
     { name = "supabase" },
     { name = "uvicorn", extra = ["standard"] },
@@ -69,7 +71,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -78,8 +79,10 @@ dev = [
 requires-dist = [
     { name = "cryptography", specifier = ">=51.0.1" },
     { name = "fastapi", specifier = ">=0.168.4" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "mcp", specifier = ">=2.4.1" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
+    { name = "python-multipart", specifier = ">=0.0.37" },
     { name = "sarvamai", specifier = ">=0.1.52" },
     { name = "supabase", specifier = ">=3.0.0a1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.58.0" },
@@ -87,7 +90,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.29.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.8" },
 ]

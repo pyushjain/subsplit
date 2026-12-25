@@ -4,7 +4,14 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 Slug = Literal["you", "bobby", "priya", "arjun"]
 SLUGS: tuple[Slug, ...] = ("you", "bobby", "priya", "arjun")
@@ -148,6 +155,29 @@ class Event(BaseModel):
     event_type: str
     latency_ms: int
     payload: dict[str, str | int | float | bool | None]
+
+    @field_validator("payload", mode="before")
+    @classmethod
+    def safe_fields(cls, payload: dict) -> dict:
+        # Keep unknown fields out even for rows written outside this app.
+        public = {
+            "source",
+            "merchant",
+            "gross_paise",
+            "category",
+            "participants",
+            "count",
+            "verdict",
+            "confidence",
+            "reason",
+            "skipped",
+            "cap_before",
+            "net_paise",
+            "share_paise",
+            "items",
+            "service_charge_paise",
+        }
+        return {key: value for key, value in payload.items() if key in public}
 
 
 class RoomState(BaseModel):

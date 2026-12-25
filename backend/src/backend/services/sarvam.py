@@ -144,7 +144,8 @@ def parse_order(prompt: str, requester: Slug = "you") -> Parsed:
         "Use lower-case merchant and category (food for ordinary orders, alcohol if present). "
         "Use the stated total in paise. Never invent a purchase, merchant, participants or amount. "
         "Use gross_paise 1 and merchant unknown for missing information. "
-        "Default to all four people if no subset was given. item_notes is a list of items."
+        'All four means exactly ["you", "bobby", "priya", "arjun"]. Never repeat a person. '
+        "Default to all four if no subset was given. item_notes is a list of items."
     )
     intent = None
     try:
