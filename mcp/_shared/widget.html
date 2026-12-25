@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #fff;
+      color: #1d1e20;
+      font:
+        14px/1.45 system-ui,
+        sans-serif;
+    }
+    header,
+    section {
+      padding: 14px 16px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: __COLOR__;
+      color: white;
+    }
+    strong {
+      font-size: 17px;
+      letter-spacing: -0.4px;
+    }
+    header strong {
+      text-transform: capitalize;
+    }
+    small {
+      font-size: 12px;
+      opacity: 0.8;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 0;
+    }
+    .row + .row {
+      border-top: 1px dashed #ddd;
+    }
+    .row b {
+      white-space: nowrap;
+    }
+    span {
+      display: block;
+    }
+    em {
+      font-style: normal;
+      font-weight: 650;
+      color: __COLOR__;
+    }
+    button,
+    select {
+      padding: 8px 10px;
+      border: 1px solid #ddd;
+      border-radius: 10px;
+      background: white;
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      max-width: 100%;
+    }
+    button {
+      min-width: 32px;
+      padding: 5px 9px;
+      color: __COLOR__;
+    }
+    button:disabled {
+      opacity: 0.4;
+    }
+    select {
+      width: 100%;
+      margin-bottom: 8px;
+    }
+    footer {
+      margin-top: 10px;
+      border-top: 1px solid #ddd;
+      padding-top: 8px;
+    }
+    .seat {
+      display: inline-block;
+      margin: 6px 4px 6px 0;
+      background: __COLOR__;
+      color: white;
+      padding: 3px 7px;
+      border-radius: 5px;
+    }
+  </style>
+  <header><strong id="brand"></strong><small id="title"></small></header>
+  <section id="panel"></section>
+  <script>
+    const config = __CONFIG__;
+    const panel = document.querySelector("#panel");
+    const money = (p) =>
+      "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+    const receipt = config.resource === "receipt-card";
+    const offer = config.resource === "offer-card";
+    const el = (tag, text, css) => {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (css) node.className = css;
+      return node;
+    };
+    function row(label, value, detail) {
+      const div = el("div", undefined, "row"),
+        left = el("div");
+      left.append(el("span", label));
+      if (detail) left.append(el("small", detail));
+      div.append(left, el("b", value));
+      panel.append(div);
+    }
+    document.querySelector("#brand").textContent = config.merchant;
+    document.querySelector("#title").textContent = receipt
+      ? "Sandbox receipt"
+      : offer
+        ? "Card offers"
+        : config.title;
+    let index = 0,
+      quantity = 1;
+    function render(data = {}) {
+      panel.replaceChildren();
+      if (receipt && !data.receipt_ref) {
+        panel.append(
+          el("strong", "Awaiting checkout"),
+          el("span", "Your booked items and savings will appear here."),
+        );
+        return;
+      }
+      if (data.gross_paise) {
+        for (const line of data.items || []) {
+          row(
+            line.quantity + " × " + line.name,
+            money(line.quantity * line.price_paise),
+            line.detail,
+          );
+          for (const seat of line.seats || [])
+            panel.append(el("span", seat, "seat"));
+        }
+        row("Subtotal", money(data.gross_paise));
+        for (const c of data.comparisons || [])
+          row(c.card_label, c.blocked || money(c.net_paise), c.coupon);
+        for (const [code, discount] of Object.entries(data.offers || {}))
+          row(code, money(data.gross_paise - discount), data.coupons[code]);
+        if (data.net_paise !== undefined) {
+          row(data.coupon, "−" + money(data.discount_paise));
+          row("Paid", money(data.net_paise), data.receipt_ref);
+        }
+        return;
+      }
+      if (offer) {
+        for (const d of config.deals) row(d.coupon, d.card_code, d.terms);
+        return;
+      }
+      const select = el("select");
+      select.setAttribute("aria-label", "Product");
+      config.items.forEach((p, i) =>
+        select.add(new Option(p.name + " · " + p.detail, i)),
+      );
+      select.value = index;
+      select.onchange = () => {
+        index = Number(select.value);
+        quantity = 1;
+        render();
+      };
+      panel.append(select);
+      const item = config.items[index];
+      row(
+        item.name,
+        money(item.price_paise),
+        item.detail + " · " + item.stock + " available",
+      );
+      const controls = el("div", undefined, "row");
+      const minus = el("button", "−"),
+        plus = el("button", "+");
+      minus.disabled = quantity <= 1;
+      plus.disabled = quantity >= item.stock;
+      minus.onclick = () => {
+        quantity--;
+        render();
+      };
+      plus.onclick = () => {
+        quantity++;
+        render();
+      };
+      controls.append(
+        minus,
+        el("span", quantity + (item.seats.length ? " tickets" : " units")),
+        plus,
+        el("strong", money(item.price_paise * quantity)),
+      );
+      panel.append(controls);
+      if (item.seats.length)
+        for (const seat of (item.available_seats || item.seats).slice(
+          0,
+          quantity,
+        ))
+          panel.append(el("span", seat, "seat"));
+      if (config.editable) {
+        const button = el("button", "Use in basket");
+        button.disabled = !item.stock;
+        button.onclick = () =>
+          parent.postMessage(
+            {
+              method: "subsplit/select",
+              params: {
+                sku: item.sku,
+                quantity,
+                seats: (item.available_seats || []).slice(0, quantity),
+              },
+            },
+            "*",
+          );
+        panel.append(button);
+      }
+      if (config.merchant === "travel")
+        row(
+          "Split four ways",
+          money(Math.ceil((item.price_paise * quantity) / 4)),
+          "Before savings",
+        );
+      const footer = el("footer");
+      const eligible = config.deals.filter(
+        (d) => !d.category || d.category === item.category,
+      );
+      for (const d of eligible)
+        if (
+          !d.terms.includes("Buy one") ||
+          d.terms.includes(item.detail.split(" · ").pop())
+        ) {
+          footer.append(
+            el("em", d.coupon + "  "),
+            el("small", d.terms),
+            el("br"),
+          );
+        }
+      panel.append(footer);
+    }
+    window.addEventListener("message", (e) => {
+      if (e.source !== parent) return;
+      const msg = e.data;
+      if (msg?.method === "ui/notifications/tool-result") {
+        const data = msg.params?.structuredContent || {};
+        if (data.items && !data.gross_paise) config.items = data.items;
+        config.editable = data.editable;
+        render(data);
+      }
+    });
+    render();
+  </script>
+</html>
