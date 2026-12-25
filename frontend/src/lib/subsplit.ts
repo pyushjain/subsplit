@@ -15,7 +15,37 @@ export type Agent = {
   is_shared_with_group: boolean;
   perks: { card_label: string; remaining_cap_paise: number }[];
 };
+export type Selection = { sku: string; quantity: number; seats: string[] };
+export type Line = Selection & {
+  name: string;
+  detail: string;
+  category: string;
+  price_paise: number;
+};
+export type Comparison = {
+  merchant: string;
+  payer: Slug;
+  card_label: string;
+  coupon: string;
+  gross_paise: number;
+  discount_paise: number;
+  net_paise: number;
+  blocked: string | null;
+};
+export type Preview = {
+  shares: Partial<Record<Slug, number>>;
+  participants: Slug[];
+  items: Line[];
+  comparisons: Comparison[];
+  unavailable: string[];
+};
 export type Transaction = {
+  purchase?: {
+    items: Line[];
+    coupon: string;
+    comparisons: Comparison[];
+  } | null;
+  receipt_ref: string | null;
   id: string;
   created_at: string;
   requested_by_agent_id: string;
@@ -62,7 +92,14 @@ export type Result = {
   reason: string | null;
 };
 export type Submission = (
-  { kind: "run"; prompt: string } | { kind: "voice" | "receipt"; file: File }
+  | {
+      kind: "run";
+      prompt: string;
+      merchant?: string;
+      items?: Selection[];
+      max_net_paise?: number;
+    }
+  | { kind: "voice" | "receipt"; file: File }
 ) & { participants?: Slug[] };
 export type Job = { input: Submission; requester: Slug; key: string };
 export const price = (paise: number) =>
@@ -72,7 +109,7 @@ export const price = (paise: number) =>
     maximumFractionDigits: 2,
   });
 
-const base =
+export const base =
   (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(
     /\/$/,
     "",
@@ -158,6 +195,9 @@ export function run(id: string, job: Job) {
     return api<Result>(path, "POST", {
       ...options,
       prompt: job.input.prompt,
+      merchant: job.input.merchant,
+      items: job.input.items,
+      max_net_paise: job.input.max_net_paise,
       participant_slugs: job.input.participants,
     });
   const form = new FormData();
@@ -167,3 +207,33 @@ export function run(id: string, job: Job) {
   form.set("file", job.input.file);
   return api<Result>(path, "POST", form);
 }
+
+export type Product = {
+  sku: string;
+  name: string;
+  detail: string;
+  stock: number;
+  price_paise: number;
+  category: string;
+  aliases: string[];
+  seats: string[];
+  available_seats: string[];
+};
+export type Server = {
+  merchant: string;
+  name?: string;
+  title?: string;
+  enabled: boolean;
+  health: string;
+  transport: string;
+  has_ui_widgets: boolean;
+  resources: Record<string, string>;
+  tools: { name: string; description: string; resource_uri?: string }[];
+  items?: Product[];
+  deals?: {
+    coupon: string;
+    card_code: string;
+    terms: string;
+    category: string;
+  }[];
+};

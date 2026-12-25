@@ -64,6 +64,7 @@ function Navigation({ persona, change, group, about, resume }: HeroProps) {
         className={menu === "navigation" ? "nav-links expanded" : "nav-links"}
         onClick={() => setMenu(null)}
       >
+        <a href="#marketplace">Marketplace</a>
         <button onClick={about}>How it works</button>
         <button onClick={group}>My group</button>
         <a href="#bills">My bills</a>
@@ -185,13 +186,18 @@ export function HomeHero(props: HeroProps) {
             </>
           )}
           <div className="hero-actions">
+            {!active && !resume && (
+              <a href="#marketplace" className="pill primary">
+                Marketplace <ArrowRight size={19} />
+              </a>
+            )}
             {active && (
               <a href="#bills" className="pill primary">
                 View bills <ArrowDown size={19} />
               </a>
             )}
             <button
-              className={"pill " + (active ? "glass" : "primary")}
+              className={"pill " + (resume ? "primary" : "glass")}
               onClick={split}
             >
               {active ? (
@@ -202,7 +208,7 @@ export function HomeHero(props: HeroProps) {
               ) : (
                 <>
                   {resume ? "Resume split" : "Split a bill"}
-                  <ArrowRight size={21} />
+                  {resume && <ArrowRight size={21} />}
                 </>
               )}
             </button>
@@ -224,12 +230,12 @@ export function HowItWorks({ split }: { split: () => void }) {
           {
             icon: ScanLine,
             title: "Add your bill",
-            body: "Enter a Zomato total, describe your meal, or upload a sample receipt. Choose who’s sharing.",
+            body: "Shop the marketplace, describe a booking, or enter a bill total. Choose who’s sharing.",
           },
           {
             icon: Percent,
             title: "Get the best available offer",
-            body: "SubSplit compares the group’s shared cards and picks the biggest discount within everyone’s spending limits.",
+            body: "SubSplit compares merchant prices and coupons across shared cards, then asks the lowest-cost eligible payer for approval.",
           },
           {
             icon: UsersRound,

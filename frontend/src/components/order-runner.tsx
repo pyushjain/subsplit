@@ -23,7 +23,9 @@ const modes = [
 const friends = Object.keys(names) as Slug[];
 const examples = [
   "Zomato ₹2,000 for all 4",
-  "Zomato ₹3,400 for all 4",
+  "Book Dune for 3 members",
+  "Order ₹2,000 biryani for all 4",
+  "Airport cab for all 4",
   "Zomato ₹1,200 for You, Bobby, Priya",
 ];
 
@@ -157,6 +159,7 @@ export function OrderRunner({
     draft?.kind === "run" ? "text" : (draft?.kind ?? "amount"),
   );
   const [recording, setRecording] = useState(false);
+  const [merchant, setMerchant] = useState("Zomato");
   const [amount, setAmount] = useState("2000");
   const [prompt, setPrompt] = useState(
     draft?.kind === "run" ? draft.prompt : examples[0],
@@ -186,7 +189,8 @@ export function OrderRunner({
       submit({
         kind: "run",
         prompt:
-          "Zomato " +
+          merchant +
+          " " +
           price(paise) +
           " for " +
           (participants
@@ -238,8 +242,22 @@ export function OrderRunner({
       {mode === "amount" ? (
         <div className="text-center mt-6">
           <label className="muted text-sm font-medium" htmlFor="amount">
-            Zomato bill total
+            Bill total
           </label>
+          <select
+            className="block mx-auto mt-2 px-3 py-2 bg-stone-100 rounded-xl text-sm"
+            aria-label="Merchant"
+            value={merchant}
+            disabled={disabled}
+            onChange={(e) => setMerchant(e.target.value)}
+          >
+            <option>Zomato</option>
+            <option>Swiggy</option>
+            <option value="Best">Best price across marketplace · food</option>
+            <option>Blinkit</option>
+            <option>District</option>
+            <option>Travel</option>
+          </select>
           <div className="amount-field">
             <span>₹</span>
             <input
@@ -334,7 +352,7 @@ export function OrderRunner({
             disabled={disabled}
             onClick={() => upload.current?.click()}
           >
-            <FileUp size={26} /> Upload a sample Zomato bill
+            <FileUp size={26} /> Upload a sample bill
             <span className="text-xs muted">
               JPG, PNG, WebP or PDF up to 10 MB
             </span>

@@ -5,6 +5,7 @@ import { ArrowUp, LoaderCircle } from "lucide-react";
 import { Group } from "@/components/agent-card";
 import { Alert, Brand, Dialog } from "@/components/common";
 import { HomeHero, HowItWorks } from "@/components/home-hero";
+import { Marketplace } from "@/components/marketplace";
 import { OrderRunner } from "@/components/order-runner";
 import { BillDetails, Bills, Declined } from "@/components/results";
 import {
@@ -27,12 +28,7 @@ function message(error: unknown) {
     if (error.status === 413) return "Choose a file under 10 MB.";
     if (error.status === 415)
       return "This file type isn’t supported. Try a photo or PDF.";
-    if (error.status === 422)
-      return "Check the total and who’s sharing. Try “Zomato ₹2,000 for everyone”.";
-    if (error.message === "Unsupported merchant")
-      return "Only Zomato bills are supported right now.";
-    if (error.status === 502)
-      return "We couldn’t read or process this bill. Try entering the amount directly.";
+    if ([404, 422, 502].includes(error.status)) return error.message;
   }
   return "We couldn’t reach SubSplit. Check your connection and try again.";
 }
@@ -226,6 +222,23 @@ export default function Home() {
         change={switchTo}
         resume={resume}
       />
+      <section id="marketplace">
+        {state ? (
+          <Marketplace
+            key={state.room.id + "." + state.transactions.length}
+            room={state}
+            persona={persona}
+            submit={submit}
+            busy={busy}
+            resume={resume}
+            split={split}
+            error={view ? "" : error}
+            clearError={() => warn("")}
+          />
+        ) : (
+          connection
+        )}
+      </section>
       <section id="bills" className="bills">
         {state ? (
           <Bills

@@ -19,6 +19,7 @@ import {
   type Step,
   type Transaction,
 } from "@/lib/subsplit";
+import { Comparisons, Lines, Widget } from "./mcp-widget";
 import { Avatar } from "./common";
 
 function merchant(tx: Transaction) {
@@ -279,6 +280,7 @@ export function BillDetails({
   busy: boolean;
   confirm: (id: string, settle: boolean) => Promise<boolean>;
 }) {
+  const [showReceipt, toggleReceipt] = useState(false);
   const [review, setReview] = useState<Split | null>(null);
   const memberIds = room.agents.map((a) => a.id);
   const shares = room.splits
@@ -287,6 +289,9 @@ export function BillDetails({
       (a, b) => memberIds.indexOf(a.agent_id) - memberIds.indexOf(b.agent_id),
     );
   const payer = room.agents.find((a) => a.id === tx.payer_agent_id)!;
+  const chosen = tx.purchase?.comparisons.find(
+    (c) => c.merchant === tx.merchant && c.payer === payer.slug,
+  );
   const payerName = payer.slug === "you" ? "you" : payer.display_name;
   const events = room.agent_events.filter((e) => e.transaction_id === tx.id);
   const skipped = events.filter((e) => e.event_type === "FALLBACK");
@@ -299,6 +304,7 @@ export function BillDetails({
           <span className="font-semibold text-lg">{merchant(tx)}</span>
           <span className="text-xs muted">{date(tx)} · Demo</span>
         </div>
+        {tx.purchase && <Lines items={tx.purchase.items} />}
         <div className="flex justify-between my-3 text-sm">
           <span>Original bill</span>
           <span>{price(tx.gross_paise)}</span>
@@ -317,6 +323,32 @@ export function BillDetails({
           </strong>
         </div>
       </div>
+      {tx.purchase && chosen && (
+        <>
+          <Comparisons choices={tx.purchase.comparisons} selected={chosen} />
+          <button
+            className="text-sm underline"
+            onClick={() => toggleReceipt(!showReceipt)}
+          >
+            {showReceipt ? "Hide" : "Open"} merchant receipt
+          </button>
+          {showReceipt && (
+            <Widget
+              room={room.room.id}
+              merchant={tx.merchant}
+              resource="receipt-card"
+              data={{
+                items: tx.purchase.items,
+                receipt_ref: tx.receipt_ref,
+                coupon: chosen.coupon,
+                gross_paise: tx.gross_paise,
+                net_paise: tx.net_paise,
+                discount_paise: tx.discount_paise,
+              }}
+            />
+          )}
+        </>
+      )}
       <div className="mt-6 mb-2 flex justify-between items-center">
         <h3 className="font-semibold">Everyone’s share</h3>
         <span className="muted text-sm" aria-live="polite">
