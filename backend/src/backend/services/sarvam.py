@@ -429,3 +429,37 @@ def speak(summary: str, language: Language) -> str | None:
         ).audios[0]
     except SDK_ERRORS:
         return None
+
+
+def commentary(summary: str):
+    """Stream only public, grounded copy. Never pass tools, user text or secrets."""
+    started = False
+    try:
+        chunks = get_sarvam().chat.completions_v2(
+            model=SARVAM_MODEL,
+            temperature=0,
+            max_tokens=140,
+            reasoning_effort="none",
+            stream=True,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Rephrase this SubSplit sandbox update in one or two friendly, "
+                        "concise sentences. Keep the exact names, prices, payment status "
+                        "and question. No formatting or added facts."
+                    ),
+                },
+                {"role": "user", "content": summary},
+            ],
+            request_options={"timeout_in_seconds": 3, "max_retries": 0},
+        )
+        for chunk in chunks:
+            if chunk.choices and (text := chunk.choices[0].delta.content):
+                started = True
+                yield text
+    except SDK_ERRORS:
+        if started:
+            yield "\n" + summary
+    if not started:
+        yield from re.findall(r"\S+\s*", summary)

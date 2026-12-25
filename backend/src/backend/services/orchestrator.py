@@ -30,6 +30,7 @@ from backend.services import ledger, sarvam, shopping
 from backend.services.a2a import Delegate, Mesh, MoneyAgent, Target, Verify
 from backend.services.marketplace import Marketplace
 from backend.services.mcp_client import CommerceError, commerce_for, registry
+from backend.services.progress import Progress
 from backend.services.store import CARD_FIELDS, Conflict, NotFound, Store, one
 from backend.services.vault import Vault
 
@@ -207,6 +208,23 @@ class Upload:
     mime: str
 
 
+def offer_summary(winner: Comparison | None, comparisons: list[Comparison]):
+    if not winner:
+        return "No eligible payer. Check card sharing and AP2 limits."
+    owner = "your" if winner.payer == "you" else f"{winner.payer.title()}’s"
+    summary = (
+        f"{winner.merchant.title()} with {owner} {winner.card_label} "
+        f"comes to ₹{rupees(winner.net_paise)}, saving ₹{rupees(winner.discount_paise)}."
+    )
+    other = next(
+        (c for c in comparisons if c.merchant != winner.merchant and not c.blocked),
+        None,
+    )
+    if other and other.net_paise > winner.net_paise:
+        summary += f" That’s ₹{rupees(other.net_paise - winner.net_paise)} less than {other.merchant.title()}."
+    return summary
+
+
 class Pipeline:
     def __init__(
         self,
@@ -215,14 +233,20 @@ class Pipeline:
         order: Order,
         upload: Upload | None,
         target: Slug | None,
+        progress: Progress | None = None,
     ):
         self.store = store
         self.room = room
         self.order = order
+        self.progress = progress or Progress()
+        self.prompt = order.prompt
+        self.on_plan = None
         self.requester = order.requested_by_slug
         self.target = target
         self.upload = upload
         exclude = {"include_audio"}
+        if order.custom_shares_paise is None:
+            exclude.add("custom_shares_paise")
         # Preserve idempotency keys for pre-marketplace submissions.
         if not order.items and order.merchant is None and order.max_net_paise is None:
             exclude.update(("items", "merchant", "max_net_paise"))
@@ -266,10 +290,16 @@ class Pipeline:
         if upload := self.upload:
             start = time.perf_counter()
             if upload.kind == "voice":
-                prompt = sarvam.dictate(upload.data, upload.name, upload.mime)
+                with self.progress.step("INTENT", "dictate", "Transcribe voice order"):
+                    prompt = sarvam.dictate(upload.data, upload.name, upload.mime)
                 self.log(self.requester, "DICTATE", sarvam.elapsed(start))
             else:
-                bill = sarvam.vision(upload.data, upload.name, upload.mime, self.tx_id)
+                with self.progress.step(
+                    "INTENT", "sarvam-vision-v1", "Read receipt with Document AI"
+                ):
+                    bill = sarvam.vision(
+                        upload.data, upload.name, upload.mime, self.tx_id
+                    )
                 self.log(
                     self.requester,
                     "VISION",
@@ -278,12 +308,37 @@ class Pipeline:
                     service_charge_paise=bill.service_charge_paise,
                 )
                 prompt = f"{bill.merchant} ₹{rupees(bill.gross_paise)} for all 4"
-        market = Marketplace(self.store, self.room)
+                if restriction := sarvam.restricted(" ".join(bill.line_items)):
+                    prompt += f" {restriction}"
+        self.prompt = prompt
+        catalog = bool(
+            self.order.items or not bill and shopping.catalog_request(prompt)
+        )
+        actor = "catalog" if catalog else sarvam.SARVAM_MODEL
+        with self.progress.step(
+            "INTENT",
+            actor,
+            "Match items & participants" if catalog else "Read the bill & participants",
+        ) as step:
+            try:
+                baskets = self.resolve(prompt, bill, catalog)
+            except shopping.NoMatch as exc:
+                step.detail = "Choose a catalog listing"
+                missing = exc
+            else:
+                step.detail = (
+                    f"{self.trace[-1].payload['source']} · {len(self.people)} sharing"
+                )
+                return baskets
+        raise missing
+
+    def resolve(self, prompt, bill, catalog):
+        self.market = market = Marketplace(self.store, self.room)
         start = time.perf_counter()
         self.unavailable = []
-        if self.order.items or not bill and shopping.catalog_request(prompt):
+        if catalog:
             baskets, self.people, self.unavailable = asyncio.run(
-                shopping.baskets(market, self.order, prompt)
+                shopping.baskets(market, self.order, prompt, self.progress)
             )
             source = "catalog"
         else:
@@ -332,7 +387,19 @@ class Pipeline:
             start = time.perf_counter()
             adapter = commerce_for(basket.merchant)
             try:
-                quote = await adapter.quote(basket.gross, basket.category, basket.items)
+                name = basket.merchant
+                if not basket.lines:
+                    with self.progress.step(
+                        "MCP_DISCOVERY", name, f"Discover {name.title()} tools"
+                    ):
+                        await self.market.require(name).describe()
+                with self.progress.step(
+                    "GET_OFFERS", name, f"Fetch {name.title()} offers"
+                ) as step:
+                    quote = await adapter.quote(
+                        basket.gross, basket.category, basket.items
+                    )
+                    step.detail = f"{len(quote.offers)} card offers"
             except CommerceError:
                 self.unavailable.append(basket.merchant)
                 self.log(
@@ -359,10 +426,23 @@ class Pipeline:
 
     def plan(self):
         quotes = asyncio.run(self.quotes(self.parse()))
+        replies = self.mesh.fanout(
+            "query_perks", [Target(slug=s) for s in SLUGS], self.progress
+        )
+        with self.progress.step(
+            "ARBITRAGE", "subsplit", "Compare eligible card prices"
+        ) as step:
+            choices = self.rank(quotes, replies)
+            self.proposal = self.make_preview(choices)
+            winner = next((c for c in self.comparisons if not c.blocked), None)
+            step.detail = offer_summary(winner, self.comparisons)
+        if self.on_plan:
+            self.on_plan(self.proposal)
+        return choices
+
+    def rank(self, quotes, replies):
         candidates = []
-        for slug, reply, latency in self.mesh.fanout(
-            "query_perks", [Target(slug=s) for s in SLUGS]
-        ):
+        for slug, reply, latency in replies:
             self.log(slug, "QUERY_PERKS", latency, count=len(reply["perks"]))
             for perk in reply["perks"]:
                 code = perk["card_code"]
@@ -393,17 +473,30 @@ class Pipeline:
         return candidates
 
     def preview(self):
-        choices = self.plan()
+        self.plan()
+        return self.proposal
+
+    def make_preview(self, choices):
         best = next(((c, b) for c, _, b in choices if not c.blocked), None)
+        custom = self.order.custom_shares_paise
+        if custom is not None and not best:
+            raise sarvam.InputError("No eligible quote for this split.")
         return Preview(
             participants=self.people,
-            shares=ledger.split_paise(best[0].net_paise, self.people) if best else {},
+            shares=ledger.allocate_shares(best[0].net_paise, self.people, custom)
+            if best
+            else {},
+            custom_shares_paise=custom,
             items=best[1].lines if best else (choices[0][2].lines if choices else []),
             comparisons=self.comparisons,
             unavailable=self.unavailable,
         )
 
     def reserve(self, agent: MoneyAgent, request: Delegate, decision: sarvam.Decision):
+        # Prism may have declined a cheaper payer after the initial quote.
+        ledger.allocate_shares(
+            self.choice.net_paise, self.people, self.order.custom_shares_paise
+        )
         self.log(
             request.slug,
             "DELEGATE_CHECKOUT",
@@ -477,7 +570,11 @@ class Pipeline:
             adapter = commerce_for(self.choice.merchant)
             start = time.perf_counter()
             reply = self.mesh.call(
-                "delegate_checkout", request, reserve=self.reserve, adapter=adapter
+                "delegate_checkout",
+                request,
+                reserve=self.reserve,
+                adapter=adapter,
+                progress=self.progress,
             )
             decision = sarvam.Decision.model_validate(reply["decision"])
             if decision.verdict != "AUTO_APPROVED":
@@ -488,14 +585,18 @@ class Pipeline:
                     decision.latency_ms,
                     **decision.model_dump(exclude={"latency_ms"}),
                 )
-                self.log(
-                    self.requester,
-                    "FALLBACK",
-                    sarvam.elapsed(start),
-                    skipped=request.slug,
-                    merchant=self.choice.merchant,
-                    reason=decision.reason,
-                )
+                with self.progress.step(
+                    "FALLBACK", request.slug, "Try the next card"
+                ) as step:
+                    step.detail = decision.reason
+                    self.log(
+                        self.requester,
+                        "FALLBACK",
+                        sarvam.elapsed(start),
+                        skipped=request.slug,
+                        merchant=self.choice.merchant,
+                        reason=decision.reason,
+                    )
                 continue
             return self.finish(self.tx, reply["receipt_ref"], reply["latency_ms"])
         self.save_events(False)
@@ -522,7 +623,11 @@ class Pipeline:
         receipt = tx["receipt_ref"]
         start = time.perf_counter()
         if not receipt:
-            receipt = agent.checkout(tx, commerce_for(tx["merchant"]))
+            with self.progress.step(
+                "MCP_CHECKOUT", tx["merchant"], "Resume sandbox checkout"
+            ) as step:
+                receipt = agent.checkout(tx, commerce_for(tx["merchant"]))
+                step.detail = receipt
         return self.finish(tx, receipt, sarvam.elapsed(start))
 
     def finish(self, tx: dict, receipt: str, latency: int) -> OrderResult:
@@ -538,8 +643,10 @@ class Pipeline:
             )
         if not any(e.event_type == "SANDBOX_CHECKOUT" for e in self.trace):
             self.log(payer, "SANDBOX_CHECKOUT", latency, net_paise=tx["net_paise"])
-            shares = ledger.split_paise(
-                tx["net_paise"], plan["participants"].split(",")
+            shares = ledger.allocate_shares(
+                tx["net_paise"],
+                plan["participants"].split(","),
+                self.order.custom_shares_paise,
             )
             splits = []
             requests = [
@@ -554,7 +661,9 @@ class Pipeline:
                 )
                 for s, amount in shares.items()
             ]
-            for slug, verdict, ms in self.mesh.fanout("verify_split", requests):
+            for slug, verdict, ms in self.mesh.fanout(
+                "verify_split", requests, self.progress
+            ):
                 decision = sarvam.Decision.model_validate(verdict)
                 self.log(
                     slug,
@@ -597,7 +706,7 @@ class Pipeline:
         return self.result()
 
     def result(self) -> OrderResult:
-        current = state(self.store, self.room)
+        self.current = current = state(self.store, self.room)
         tx = next(t for t in current.transactions if str(t.id) == self.tx_id)
         payer = next(
             a.display_name for a in current.agents if a.id == tx.payer_agent_id
@@ -616,9 +725,13 @@ class Pipeline:
                 summary += f" That is {rupees(alternative.net_paise - tx.net_paise)} rupees cheaper than {alternative.merchant.title()}."
         audio = None
         if self.order.include_audio:
-            audio = sarvam.speak(
-                summary, self.mesh.agents[self.requester].profile.language
-            )
+            with self.progress.step(
+                "AUDIO_READY", "bulbul", "Prepare spoken receipt"
+            ) as step:
+                audio = sarvam.speak(
+                    summary, self.mesh.agents[self.requester].profile.language
+                )
+                step.detail = "WAV ready" if audio else "Audio unavailable"
         return OrderResult(
             status="PAID",
             transaction=tx,

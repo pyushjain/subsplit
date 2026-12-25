@@ -7,7 +7,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.routing import Route, Router
 
 from backend.api.errors import register_errors
-from backend.api.routes import a2a, marketplace, rooms
+from backend.api.routes import a2a, marketplace, rooms, stream
 from backend.api.routes.health import router as health_router
 from backend.core.config import get_settings
 from backend.services.mcp_client import registry
@@ -67,6 +67,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(rooms.router, prefix=settings.api_prefix)
+    app.include_router(stream.router, prefix=settings.api_prefix)
     app.include_router(marketplace.router, prefix=settings.api_prefix)
     app.include_router(a2a.router, prefix=settings.api_prefix)
     register_errors(app)

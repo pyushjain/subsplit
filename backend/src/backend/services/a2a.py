@@ -11,6 +11,7 @@ from uuid import uuid4
 from backend.models.schemas import Agent, Category, Input, Paise, Slug
 from backend.services import sarvam
 from backend.services.mcp_client import Commerce
+from backend.services.progress import Progress
 from backend.services.store import Store
 from backend.services.vault import Vault
 
@@ -92,24 +93,38 @@ class MoneyAgent:
         )
 
     def delegate_checkout(
-        self, request: Delegate, reserve: Callable, adapter: Commerce
+        self,
+        request: Delegate,
+        reserve: Callable,
+        adapter: Commerce,
+        progress: Progress,
     ) -> dict:
         profile = self.profile
         amount = request.gross_paise - request.discount_paise
         block = self.card_block(request)
-        decision = sarvam.decide(
-            amount,
-            self.category(request),
-            profile.ap2_mandate,
-            purpose="checkout",
-            spent_today=self.spent_today,
-            card_block=block,
-        )
+        with progress.step(
+            "PRISM_DELEGATE",
+            profile.slug,
+            f"Check {profile.display_name}’s AP2 mandate & Prism",
+        ) as step:
+            decision = sarvam.decide(
+                amount,
+                self.category(request),
+                profile.ap2_mandate,
+                purpose="checkout",
+                spent_today=self.spent_today,
+                card_block=block,
+            )
+            step.detail = f"{decision.source} · {decision.verdict} · {decision.reason}"
         result = {"decision": decision.model_dump()}
         if decision.verdict == "AUTO_APPROVED":
             tx = reserve(self, request, decision)
             start = time.perf_counter()
-            result["receipt_ref"] = self.checkout(tx, adapter)
+            with progress.step(
+                "MCP_CHECKOUT", tx["merchant"], "Sandbox checkout"
+            ) as step:
+                result["receipt_ref"] = self.checkout(tx, adapter)
+                step.detail = result["receipt_ref"]
             result["latency_ms"] = sarvam.elapsed(start)
         return result
 
@@ -147,7 +162,9 @@ class Mesh:
     def __init__(self, agents: dict[Slug, MoneyAgent]):
         self.agents = agents
 
-    def dispatch(self, request: RpcRequest, *, reserve=None, adapter=None) -> dict:
+    def dispatch(
+        self, request: RpcRequest, *, reserve=None, adapter=None, progress=None
+    ) -> dict:
         match request.method:
             case "query_perks":
                 target = Target.model_validate(request.params)
@@ -162,7 +179,7 @@ class Mesh:
             case "delegate_checkout" if reserve and adapter:
                 delegation = Delegate.model_validate(request.params)
                 result = self.agents[delegation.slug].delegate_checkout(
-                    delegation, reserve, adapter
+                    delegation, reserve, adapter, progress or Progress()
                 )
             case _:
                 raise LookupError("Method not found")
@@ -179,11 +196,28 @@ class Mesh:
         return reply["result"]
 
     def fanout(
-        self, method: str, requests: list[Target]
+        self, method: str, requests: list[Target], progress: Progress
     ) -> list[tuple[Slug, dict, int]]:
         def send(params):
             start = time.perf_counter()
-            return params.slug, self.call(method, params), sarvam.elapsed(start)
+            verify = method == "verify_split"
+            name = self.agents[params.slug].profile.display_name
+            with progress.step(
+                "PRISM_VERIFY" if verify else "A2A_QUERY_PERKS",
+                params.slug,
+                f"Verify split for {name}"
+                if verify
+                else f"Check card perks for {name}",
+            ) as step:
+                result = self.call(method, params)
+                if verify:
+                    step.detail = f"{params.share_paise} paise · {result['source']} · {result['verdict']}"
+                else:
+                    step.detail = (
+                        ", ".join(p["card_label"] for p in result["perks"])
+                        or "Private card"
+                    )
+            return params.slug, result, sarvam.elapsed(start)
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             return list(pool.map(send, requests))

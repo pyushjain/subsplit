@@ -8,6 +8,7 @@ from backend.models.schemas import SLUGS, Line, Order, Selection
 from backend.services import sarvam
 from backend.services.marketplace import Marketplace, allocate
 from backend.services.mcp_client import CommerceError, registry
+from backend.services.progress import Progress
 from backend.services.sarvam import InputError
 
 PRICE = re.compile(r"(?:₹|\brs\.?|\binr)\s*[\d,.]+|[\d,.]+\s*rupees\b", re.IGNORECASE)
@@ -144,7 +145,11 @@ def selections(prompt, inventory, count, people, seats):
     return selected
 
 
-async def baskets(market: Marketplace, order: Order, prompt: str):
+class NoMatch(InputError):
+    pass
+
+
+async def baskets(market: Marketplace, order: Order, prompt: str, progress: Progress):
     budget = None
     if not order.items and PRICE.search(prompt):
         # An explicit amount in an ordering request caps the catalog subtotal.
@@ -170,7 +175,11 @@ async def baskets(market: Marketplace, order: Order, prompt: str):
         ]
 
     async def build(key):
-        inventory = await market.inventory(key)
+        with progress.step(
+            "MCP_DISCOVERY", key, f"Search {key.title()} catalog"
+        ) as step:
+            inventory = await market.inventory(key)
+            step.detail = f"{len(inventory)} listings"
         choices = order.items or selections(prompt, inventory, count, people, seats)
         if not choices or not all(i.sku in inventory for i in choices):
             return None
@@ -205,9 +214,9 @@ async def baskets(market: Marketplace, order: Order, prompt: str):
         ):
             raise result
     if not found:
-        raise InputError(
+        raise NoMatch(
             "No matching item. Search the marketplace or give a merchant and bill total."
         )
     if len({tuple(i.sku for i in b.lines) for b in found}) != 1:
-        raise InputError("Multiple products matched. Select a listing in Marketplace.")
+        raise NoMatch("Multiple products matched. Select a listing in Marketplace.")
     return found, people, unavailable

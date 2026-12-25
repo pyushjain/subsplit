@@ -4,6 +4,7 @@ from collections import Counter
 from uuid import UUID
 
 from backend.models.schemas import SLUGS, Slug, Split, Transaction, Transfer
+from backend.services.sarvam import InputError
 
 
 def split_paise(net: int, participants: list[Slug]) -> dict[Slug, int]:
@@ -12,6 +13,20 @@ def split_paise(net: int, participants: list[Slug]) -> dict[Slug, int]:
         raise ValueError("Invalid split")
     share, remainder = divmod(net, len(people))
     return {slug: share + int(i < remainder) for i, slug in enumerate(people)}
+
+
+def allocate_shares(net: int, participants: list[Slug], custom: dict[Slug, int] | None):
+    if custom is None:
+        return split_paise(net, participants)
+    if (
+        set(custom) != set(participants)
+        or any(type(value) is not int or value < 0 for value in custom.values())
+        or sum(custom.values()) != net
+    ):
+        raise InputError(
+            "Give each participant a share adding up to the exact net total."
+        )
+    return {slug: custom[slug] for slug in SLUGS if slug in custom}
 
 
 def balances(

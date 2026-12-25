@@ -25,7 +25,8 @@ class Marketplace:
         self.disabled = set(self.config.get("disabled", []))
         self.used, self.taken = Counter(), defaultdict(set)
         self.pending = False
-        for tx in db.rows("transactions", room_id=room):
+        self.transactions = db.rows("transactions", room_id=room)
+        for tx in self.transactions:
             if tx["status"] == "FAILED":
                 continue
             self.pending |= tx["status"] == "PENDING"

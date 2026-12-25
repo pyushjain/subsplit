@@ -155,6 +155,7 @@ class Preview(BaseModel):
     items: list[Line]
     comparisons: list[Comparison]
     unavailable: list[str]
+    custom_shares_paise: dict[Slug, Paise] | None = None
 
 
 class Order(OrderOptions):
@@ -162,9 +163,16 @@ class Order(OrderOptions):
     merchant: Merchant | Literal["best"] | None = None
     items: list[Selection] = Field(default_factory=list, max_length=30)
     max_net_paise: Paise | None = None
+    custom_shares_paise: dict[Slug, Paise] | None = None
 
     @model_validator(mode="after")
     def cart(self) -> Self:
+        if self.custom_shares_paise is not None:
+            if self.participant_slugs and set(self.custom_shares_paise) != set(
+                self.participant_slugs
+            ):
+                raise ValueError("Shares must match participants")
+            self.custom_shares_paise = dict(sorted(self.custom_shares_paise.items()))
         if self.items and (
             not self.merchant
             or len({item.sku for item in self.items}) != len(self.items)

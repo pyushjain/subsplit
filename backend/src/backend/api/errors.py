@@ -9,6 +9,7 @@ from postgrest.exceptions import APIError
 
 from backend.services.mcp_client import CommerceError
 from backend.services.sarvam import InputError, MediaError
+from backend.services.shopping import NoMatch
 from backend.services.store import Conflict, NotFound
 
 
@@ -18,6 +19,7 @@ def register_errors(app: FastAPI):
         Conflict: 409,
         CommerceError: 502,
         InputError: 422,
+        NoMatch: 422,
         MediaError: 502,
     }
 
