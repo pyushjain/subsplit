@@ -60,6 +60,9 @@ curl -fsS -X DELETE "$api/rooms/${room:?Create a test room first}"
 | `POST /mcp` | Toggle `{"merchant":"swiggy","enabled":false}` or connect `{"url":"https://example.com/mcp"}`. |
 | `PATCH /mcp/{merchant}/stock/{sku}` | Set available units with `{"stock":12}`. The server protects reserved seats. |
 | `GET /mcp/{merchant}/widget/{resource_name}` | Read listed HTML using the resource key returned by `GET /mcp`. |
+| `POST /chat/stream` | Stream a chat turn. The default mode previews purchases and offers a catalog for incomplete requests. |
+| `POST /chat/stream/voice` and `POST /chat/stream/receipt` | Preview a multipart `file` using Dictate or Document AI. |
+| `POST /orders/stream` | Stream the same checkout as `/orders/run`. Use `?mode=preview` to quote only. |
 | `POST /orders/preview` | Check stock, get quotes and evaluate local eligibility without calling checkout or reserving inventory. |
 | `POST /orders/run` | Submit JSON with `prompt` and optional order settings. |
 | `POST /orders/voice` | Multipart `file` with WebM, WAV, Ogg, MP4, MP3 or FLAC audio. |
@@ -71,6 +74,20 @@ curl -fsS -X DELETE "$api/rooms/${room:?Create a test room first}"
 | `DELETE` room root | Permanently remove the room. |
 
 The order options are `requested_by_slug` (default `you`), `participant_slugs`, `idempotency_key` and `include_audio` (default true). Explicit participants override the parsed list. Use an array in JSON or repeat `participant_slugs` in a multipart form.
+
+### Stream a turn
+
+Use the room URL from [Reproduce a split](#reproduce-a-split) before deleting the room.
+
+```bash
+curl -N "$base/chat/stream" -H 'Content-Type: application/json' \
+  -d '{"mode":"preview","message":"Zomato ₹2,000","requested_by_slug":"you","participant_slugs":["you","bobby"],"custom_shares_paise":{"you":70000,"bobby":100000}}'
+```
+
+- Chat uses `message`, `active_merchant` and `cart` for the order fields `prompt`, `merchant` and `items`. Use `mode: "chat"` for browsing, `"preview"` for a quote or `"checkout"` to pay. Media turns return the resolved message in `side_panel`. Pass the selected SKUs, quantities, seats and participants for follow-up turns.
+- JSON previews and orders accept `custom_shares_paise`. Supply every participant exactly once with nonnegative integer amounts totaling the eligible net price. Omitting this map gives the deterministic even split. Checkout rechecks shares before reservation, including after a payer fallback.
+- The [SSE route](src/backend/api/routes/stream.py) emits named JSON events. Merge `step` by ID, append `assistant_delta.text`, render [typed cards](src/backend/models/stream.py) from `ui_block.type` and use `mcp_widget.resource` for the room widget URL. Replace the order context on `side_panel`. A paid `receipt_card.result` includes the order, split verdicts and optional WAV audio. If Sarvam is unavailable, the API uses a summary from the actual quote or receipt.
+- Request schema or file errors use HTTP status codes before streaming. During a stream, handle `error` followed by `done`. Final statuses are `PREVIEW`, `PAID`, `REFUSED` and `ERROR`. A disconnected checkout may still complete. Retry with the same key and payload.
 
 ## How approval works
 
@@ -114,7 +131,9 @@ Use the same JSON shape for preview and checkout. The API accepts a prompt alone
 }
 ```
 
-The [registry](src/backend/services/mcp_client.py) launches trusted `mcp/*_offers/server.py` programs over stdio. The [shared implementation](../mcp/_shared/server.py) exposes three tools linked by `_meta.ui.resourceUri` to `text/html;profile=mcp-app` resources.
+FastAPI serves stateless Streamable HTTP at `/mcp/zomato`, `/mcp/swiggy`, `/mcp/blinkit`, `/mcp/district` and `/mcp/travel` outside the room API prefix. Set `PUBLIC_API_URL` to the externally reachable API origin and include trusted browser origins in `CORS_ORIGINS`. Public clients can discover tools, read resources and request quotes. Checkout requires an internal signed capability.
+
+The [registry](src/backend/services/mcp_client.py) opens in-memory MCP sessions with the same persistent servers. The standalone scripts still support stdio and `--http PORT`. The [shared implementation](../mcp/_shared/server.py) exposes three tools linked by `_meta.ui.resourceUri` to `text/html;profile=mcp-app` resources.
 
 | Tool | Result |
 | --- | --- |
@@ -132,7 +151,7 @@ To test Streamable HTTP locally, run this from `backend/` in a second terminal.
 uv run python ../mcp/swiggy_offers/server.py --http 8101
 ```
 
-Set `MCP_LOCAL_BRIDGE=http://127.0.0.1:8101/mcp` in the local backend environment, restart the API, then paste that exact URL under **Marketplace → MCP servers**. Leave the setting empty on a hosted API. The local stdio Swiggy adapter remains responsible for payments.
+Set `MCP_LOCAL_BRIDGE=http://127.0.0.1:8101/mcp` in the local backend environment, restart the API, then paste that exact URL under **MCP Servers**. Leave the setting empty on a hosted API. The built-in Swiggy adapter remains responsible for payments.
 
 ## Verification
 
@@ -158,5 +177,5 @@ uv run --locked python scripts/smoke.py
 | `GET /api/health/stack` returns 503 | Inspect `supabase` and `sarvam` in the response. This probes the REST endpoint and a chat request. It does not test all tables or media APIs. |
 | 409 during checkout | Retry the pending bill with its original inputs and key. |
 | 413, 415 or 422 | Check file size, MIME type, participants and the total. For text, try `Zomato ₹2,000 for all 4`. |
-| 502 on a voice clip or receipt | Check the Sarvam key and service availability. For a new bill, try **Amount**. For merchant errors, verify the adjacent `mcp/` directory. |
+| 502 on a voice clip or receipt | Check the Sarvam key and service availability. For a new bill, type the amount in **Chat**. For merchant errors, verify the adjacent `mcp/` directory. |
 | Old cards fail after restart | Restore the original `VAULT_MASTER_KEY`. If the old key was ephemeral, use a new disposable room. |

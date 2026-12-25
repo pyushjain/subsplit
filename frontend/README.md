@@ -19,12 +19,13 @@ For a different API host, copy [.env.example](.env.example) to `.env.local` and 
 
 ## Browser behavior
 
-- **Rooms.** The [client](src/lib/subsplit.ts) stores the room ID under `subsplit.room_id` in local storage. Switching profiles changes the requester, displayed balance and spoken language within that room. Reloading reopens the room. Clearing browser storage loses the reference while the data remains in Supabase.
-- **Marketplace.** The [storefront](src/components/marketplace.tsx) browses room inventory, edits stock, manages MCP connections and previews basket prices. [Widgets](src/components/mcp-widget.tsx) use sandboxed frames. Only trusted local widgets can suggest items. Checkout sends SKUs, quantities, seat IDs and a price ceiling. The API rechecks each selection.
-- **Inputs.** [Amount and Text](src/components/order-runner.tsx) submit a JSON prompt. Upload accepts JPEG, PNG, WebP and PDF files up to 10 MiB. Try the [sample bill](../docs/sample-bill.pdf). Voice needs localhost or HTTPS, microphone permission and a browser with MediaRecorder support. Recording stops automatically after about 28 seconds.
-- **Retries.** The [page](src/app/page.tsx) saves amount and text jobs in session storage. Files and recordings stay in memory. Keep the original tab open and use **Retry split** if offered. A new recording has different bytes and cannot resume a reserved checkout.
-- **Receipts.** [Bill details](src/components/results.tsx) shows shares, explanations and the event trace. Audio belongs to the latest successful order response. It is unavailable after a page refresh.
-- **Group settings.** [My group](src/components/agent-card.tsx) controls card sharing, freezing, automatic approvals and the per-bill limit. **Reset group** deletes the room on the server and starts another one.
+- **Rooms.** The [client](src/lib/subsplit.ts) stores the room ID under `subsplit.room_id` in local storage. Switching profiles changes the requester and spoken language within that room. Reloading reopens the room. Clearing browser storage loses the reference while the data remains in Supabase.
+- **Chat.** The [composer](src/components/composer.tsx) accepts text, voice and receipt uploads. The [SSE reader](src/lib/chat.ts) handles partial frames and the [conversation](src/components/chat-thread.tsx) renders steps, cards and sandboxed widgets. The thread lasts until a refresh or **New chat**. Bills remain in the room.
+- **Inputs.** Upload accepts JPEG, PNG, WebP and PDF files up to 10 MiB. Try the [sample bill](../docs/sample-bill.pdf). Voice needs localhost or HTTPS, microphone permission and a browser with MediaRecorder support. Recording stops automatically after about 28 seconds.
+- **MCP Servers.** Browse from the merchant pills in Chat. The [servers dialog](src/components/marketplace.tsx) manages inventory, hosted URLs and read-only remote connections. Only built-in widgets can request basket edits or checkout.
+- **Retries.** The [page](src/app/page.tsx) saves checkout inputs and a retry key in session storage. Voice and file uploads only preview orders. Check the resolved order before paying. Use **Retry same checkout** after an interruption.
+- **Receipts.** [Bill details](src/components/results.tsx) shows shares, explanations and the event trace. Audio belongs to a successful order response in the current thread. It is unavailable after a page refresh.
+- **Group settings.** [My Group & Cards](src/components/agent-card.tsx) controls card sharing, freezing, automatic approvals and the per-bill limit. **Reset Demo** deletes the room on the server and starts another one.
 
 ## Check a production build
 

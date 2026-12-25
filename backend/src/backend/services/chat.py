@@ -49,6 +49,8 @@ class Turn:
         pipe = self.pipeline
         if current:
             balances = current.balances
+        elif not any(t["status"] == "PAID" for t in pipe.market.transactions):
+            balances = []
         else:
             transactions = [
                 Transaction.model_validate(t) for t in pipe.market.transactions

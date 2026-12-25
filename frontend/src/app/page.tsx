@@ -174,6 +174,7 @@ export default function Home() {
     void action(async () => {
       if (checkout) sessionStorage.setItem(key, JSON.stringify(body));
       let uncertain = checkout;
+      let interrupted = false;
       try {
         const status = await streamTurn(
           roomId,
@@ -189,6 +190,7 @@ export default function Home() {
         );
         uncertain = checkout && status === "ERROR";
       } catch (e) {
+        interrupted = !(e instanceof ApiError) || e.status >= 500;
         change((t) => ({ ...t, error: message(e), finished: true }));
       }
       if (!checkout) return;
@@ -199,7 +201,11 @@ export default function Home() {
       );
       // A lost response can arrive while the original worker still holds the
       // room lock. Reuse its key until a fresh snapshot resolves the outcome.
-      if (known?.status === "PENDING" || (uncertain && !snapshot)) {
+      if (
+        known?.status === "PENDING" ||
+        (uncertain && !snapshot) ||
+        (interrupted && !known)
+      ) {
         setRetry(body);
         return;
       }
