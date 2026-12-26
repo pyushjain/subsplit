@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, LoaderCircle, Mic, Paperclip, Square } from "lucide-react";
+import {
+  ArrowUp,
+  ChevronDown,
+  LoaderCircle,
+  Mic,
+  Paperclip,
+  Square,
+} from "lucide-react";
 import { names, type Slug } from "@/lib/subsplit";
 import type { Media } from "@/lib/chat";
 import { Alert, Avatar } from "./common";
@@ -113,12 +120,14 @@ export function Composer({
   send,
   group,
   people,
+  followUp,
 }: {
   disabled: boolean;
   busy: boolean;
   send: (text: string, media?: Media) => void;
   group: () => void;
   people: Slug[];
+  followUp: boolean;
 }) {
   const [prompt, setPrompt] = useState("");
   const [error, warn] = useState("");
@@ -156,7 +165,9 @@ export function Composer({
         placeholder={
           recording
             ? "Listening… tap stop to send"
-            : "What are we ordering or splitting?"
+            : followUp
+              ? "Reply to SubSplit…"
+              : "What are we splitting today?"
         }
         value={prompt}
         readOnly={recording}
@@ -208,7 +219,7 @@ export function Composer({
               <Avatar key={slug} size={25} slug={slug} />
             ))}
           </span>
-          {people.length} sharing
+          {people.length} sharing <ChevronDown size={14} />
         </button>
         <button
           className="send"

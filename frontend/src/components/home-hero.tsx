@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  CarFront,
+  ArrowDown,
   Check,
   ChevronDown,
-  Clapperboard,
   Menu,
   MessageCircle,
   Network,
-  Popcorn,
+  Play,
   ReceiptText,
   RotateCcw,
-  Soup,
   UsersRound,
   X,
 } from "lucide-react";
-import { names, type Server, type Slug } from "@/lib/subsplit";
+import { examples, type Example } from "@/lib/examples";
+import { names, type Slug } from "@/lib/subsplit";
 import { Avatar, Brand } from "./common";
+import { HeroScene } from "./hero-scene";
 
 type NavProps = {
   persona: Slug;
@@ -26,9 +26,12 @@ type NavProps = {
   chat: () => void;
   servers: () => void;
   resume: boolean;
+  connected: boolean;
   isBills: boolean;
   unpaid: number;
   online: number;
+  landing: boolean;
+  demo: () => void;
 };
 export function Navigation({
   persona,
@@ -39,12 +42,26 @@ export function Navigation({
   chat,
   servers,
   resume,
+  connected,
   isBills,
   unpaid,
   online,
+  landing,
+  demo,
 }: NavProps) {
   const [menu, setMenu] = useState<"profile" | "navigation" | null>(null);
   const header = useRef<HTMLElement>(null);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    if (!landing) return;
+    function onScroll() {
+      setCompact(window.scrollY > 64);
+    }
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [landing]);
+
   useEffect(() => {
     if (!menu) return;
     const trigger = header.current?.querySelector<HTMLButtonElement>(
@@ -52,7 +69,9 @@ export function Navigation({
     );
     header.current
       ?.querySelector<HTMLButtonElement>(
-        menu === "navigation" ? ".nav-links button" : ".profile-list button",
+        menu === "navigation"
+          ? ".nav-links button"
+          : ".profile-list button:enabled",
       )
       ?.focus({ preventScroll: true });
     function dismiss(event: Event) {
@@ -73,10 +92,17 @@ export function Navigation({
       document.removeEventListener("keydown", escape);
     };
   }, [menu]);
-
   return (
-    <header className="masthead" ref={header}>
-      <Brand onClick={chat} />
+    <header
+      className={landing && compact ? "masthead compact" : "masthead"}
+      ref={header}
+    >
+      <Brand
+        onClick={() => {
+          setMenu(null);
+          chat();
+        }}
+      />
       <nav
         aria-label="Main"
         className={menu === "navigation" ? "nav-links expanded" : "nav-links"}
@@ -90,11 +116,29 @@ export function Navigation({
           <ReceiptText size={16} />
           Bills {!!unpaid && <span className="count">{unpaid}</span>}
         </button>
-        <button onClick={servers}>
-          <Network size={16} />
-          MCP Servers <span className="count online">{online}</span>
-        </button>
+        {landing ? (
+          <button onClick={group}>
+            <UsersRound size={17} />
+            My group
+          </button>
+        ) : (
+          <button onClick={servers}>
+            <Network size={16} />
+            MCP Servers <span className="count online">{online}</span>
+          </button>
+        )}
       </nav>
+      {landing && (
+        <button
+          className="demo-trigger"
+          onClick={() => {
+            setMenu(null);
+            demo();
+          }}
+        >
+          <Play size={14} fill="currentColor" /> Try demo
+        </button>
+      )}
       <button
         className="profile-button"
         aria-label={"Switch profile, current profile " + names[persona]}
@@ -102,7 +146,7 @@ export function Navigation({
         onClick={() => setMenu(menu === "profile" ? null : "profile")}
       >
         <Avatar slug={persona} size={34} />
-        {names[persona]}
+        <span>{names[persona]}</span>
         <ChevronDown size={16} strokeWidth={2.4} />
       </button>
       <button
@@ -116,7 +160,11 @@ export function Navigation({
       {menu === "profile" && (
         <div className="profile-list">
           <p className="muted text-xs px-3 pt-2 pb-1">
-            {resume ? "Finish your split to switch profiles" : "Switch profile"}
+            {!connected
+              ? "Connect to chat to switch profiles"
+              : resume
+                ? "Finish your split to switch profiles"
+                : "Switch profile"}
           </p>
           {(Object.keys(names) as Slug[]).map((slug) => (
             <button
@@ -152,6 +200,17 @@ export function Navigation({
             <UsersRound size={17} />
             My Group & Cards
           </button>
+          {landing && (
+            <button
+              onClick={() => {
+                setMenu(null);
+                servers();
+              }}
+            >
+              <Network size={17} />
+              MCP Servers <span className="count online">{online}</span>
+            </button>
+          )}
           <button
             onClick={() => {
               setMenu(null);
@@ -167,62 +226,65 @@ export function Navigation({
   );
 }
 
-const examples = [
-  [Soup, "Order ₹2,000 biryani for all 4"],
-  [Clapperboard, "Book Dune for 3 members"],
-  [CarFront, "Get an airport cab for all 4"],
-  [Popcorn, "Party snacks from Blinkit for You, Bobby, Priya"],
-] as const;
-
 export function HomeHero({
   children,
-  send,
-  servers,
-  connect,
+  pick,
+  demo,
   disabled,
 }: {
   children: ReactNode;
-  send: (text: string) => void;
-  servers: Server[];
-  connect: () => void;
+  pick: (example: Example) => void;
+  demo: () => void;
   disabled: boolean;
 }) {
   return (
-    <section className="welcome">
-      <h1>
-        Split bills.
-        <br />
-        Save together.
-      </h1>
-      <p>Find the best offer across your group’s cards.</p>
-      {children}
-      <div className="starters">
-        {examples.map(([Icon, prompt]) => (
-          <button key={prompt} disabled={disabled} onClick={() => send(prompt)}>
-            <Icon size={17} />
-            {prompt}
-          </button>
-        ))}
-      </div>
-      <div className="merchants">
-        {["zomato", "swiggy", "blinkit", "district", "travel"].map((id) => {
-          const status = servers.find((s) => s.merchant === id)?.health;
-          return (
+    <>
+      <HeroScene />
+      <section className="welcome">
+        <h1>
+          <span className="title-line">
+            Split bills.
+            <svg className="rays" viewBox="0 0 56 54" aria-hidden="true">
+              <path d="M7 25Q8 15 12 5M22 31Q32 19 44 12M30 46Q41 42 51 43" />
+            </svg>
+          </span>{" "}
+          <span className="title-line">
+            Save{" "}
+            <span className="marker">
+              together.
+              <svg
+                viewBox="0 0 340 25"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <path pathLength="1" d="M5 19Q142 -5 331 12Q279 11 216 20" />
+              </svg>
+            </span>
+          </span>
+        </h1>
+        <p>
+          SubSplit finds the best offer across your group’s cards and splits the
+          discounted bill for you.
+        </p>
+        {children}
+        <div className="starters" role="group" aria-label="Try an example bill">
+          {examples.map((example) => (
             <button
-              key={id}
-              title={status || "Connecting"}
-              onClick={() =>
-                status === "online" ? send("Browse " + id) : connect()
-              }
+              key={example.label}
+              title={example.prompt}
               disabled={disabled}
+              onClick={() => pick(example)}
             >
-              <i className={status} />
-              {id[0].toUpperCase() + id.slice(1)}
+              <span aria-hidden="true">{example.icon}</span>
+              {example.label}
             </button>
-          );
-        })}
-        <button onClick={connect}>+ Connect MCP</button>
-      </div>
-    </section>
+          ))}
+        </div>
+      </section>
+      <button className="learn-more" onClick={() => demo()}>
+        How it works
+        <ArrowDown size={17} />
+      </button>
+    </>
   );
 }

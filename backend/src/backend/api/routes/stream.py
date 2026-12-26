@@ -5,19 +5,19 @@ import json
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, UploadFile
+from fastapi import APIRouter, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from backend.api.routes.rooms import Database, MediaOrder, upload
 from backend.models.schemas import Order
-from backend.models.stream import ChatTurn
+from backend.models.stream import ChatTurn, FollowUp
 from backend.services.chat import execute
 
 router = APIRouter(prefix="/rooms/{room_id}", tags=["stream"])
 
 
-def stream(db, room_id, order, mode, media=None):
+def stream(db, room_id, order, mode, media=None, context=None):
     async def events():
         loop = asyncio.get_running_loop()
         queue = asyncio.Queue()
@@ -32,7 +32,7 @@ def stream(db, room_id, order, mode, media=None):
 
         # A disconnect must not cancel a payment between reservation and receipt.
         worker = loop.run_in_executor(
-            None, execute, db, str(room_id), order, mode, send, media
+            None, execute, db, str(room_id), order, mode, send, media, context
         )
         while True:
             try:
@@ -54,8 +54,8 @@ def stream(db, room_id, order, mode, media=None):
 
 @router.post("/chat/stream")
 def chat(room_id: UUID, turn: ChatTurn, db: Database):
-    order = Order.model_validate(turn.model_dump(exclude={"mode"}))
-    return stream(db, room_id, order, turn.mode)
+    order = Order.model_validate(turn.model_dump(exclude={"mode", "context"}))
+    return stream(db, room_id, order, turn.mode, context=turn.context)
 
 
 @router.post("/chat/stream/{kind}")
@@ -65,8 +65,17 @@ def media_chat(
     file: UploadFile,
     order: MediaOrder,
     db: Database,
+    context: str | None = Form(None, max_length=32000),
 ):
-    return stream(db, room_id, order, "chat", upload(file, kind))
+    try:
+        draft = (
+            FollowUp.model_validate_json(context)
+            if context and kind == "voice"
+            else None
+        )
+    except ValidationError:
+        raise HTTPException(422, "Invalid conversation context.") from None
+    return stream(db, room_id, order, "chat", upload(file, kind), draft)
 
 
 @router.post("/orders/stream")

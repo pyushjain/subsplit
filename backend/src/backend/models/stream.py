@@ -2,11 +2,12 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.models.schemas import (
     Agent,
     Comparison,
+    Input,
     Line,
     Merchant,
     Order,
@@ -14,9 +15,29 @@ from backend.models.schemas import (
     Paise,
     Preview,
     Selection,
+    Sku,
     Slug,
     Transfer,
 )
+
+
+class FollowUp(Input):
+    """A short-lived draft, scoped to one conversation in the browser."""
+
+    kind: Literal["bill", "catalog"]
+    message: str = Field(min_length=1, max_length=4000)
+    question: str = Field(max_length=600)
+    participants: list[Slug] = Field(min_length=1, max_length=4)
+    merchant: Merchant | Literal["best"] | None = None
+    quantity: int | None = Field(None, gt=0, le=999)
+    options: list[Sku] = Field(default_factory=list, max_length=30)
+
+    @field_validator("participants", "options")
+    @classmethod
+    def distinct(cls, values):
+        if len(set(values)) != len(values):
+            raise ValueError("Duplicate draft entries")
+        return values
 
 
 class ChatTurn(Order):
@@ -24,6 +45,7 @@ class ChatTurn(Order):
     merchant: Merchant | Literal["best"] | None = Field(None, alias="active_merchant")
     items: list[Selection] = Field(default_factory=list, alias="cart", max_length=30)
     mode: Literal["chat", "preview", "checkout"] = "chat"
+    context: FollowUp | None = None
 
 
 class SidePanel(BaseModel):
@@ -37,6 +59,7 @@ class SidePanel(BaseModel):
     shares_paise: dict[Slug, Paise]
     balances: list[Transfer]
     agents: list[Agent]
+    follow_up: FollowUp | None = None
 
 
 class Product(BaseModel):

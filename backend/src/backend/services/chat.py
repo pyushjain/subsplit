@@ -16,6 +16,7 @@ from backend.models.schemas import (
 )
 from backend.models.stream import (
     CatalogPicker,
+    FollowUp,
     OfferComparison,
     ReceiptCard,
     SeatSelector,
@@ -23,7 +24,7 @@ from backend.models.stream import (
     SplitEditor,
     Widget,
 )
-from backend.services import ledger, sarvam, shopping
+from backend.services import dialogue, ledger, sarvam, shopping
 from backend.services.mcp_client import CommerceError, registry
 from backend.services.orchestrator import Pipeline, Upload, offer_summary, room_lock
 from backend.services.progress import Progress
@@ -45,7 +46,7 @@ class Turn:
             self.pipeline = Pipeline(db, room, order, upload, None, progress)
         self.agents = [self.pipeline.mesh.agents[s].profile for s in SLUGS]
 
-    def panel(self, people, merchant, cart, shares, best, current=None):
+    def panel(self, people, merchant, cart, shares, best, current=None, follow_up=None):
         pipe = self.pipeline
         if current:
             balances = current.balances
@@ -67,7 +68,8 @@ class Turn:
             SidePanel(
                 message=pipe.prompt,
                 participants=people,
-                merchant=merchant,
+                merchant=None if merchant == "best" else merchant,
+                follow_up=follow_up,
                 cart=cart,
                 active_merchant=next(
                     (
@@ -101,28 +103,18 @@ class Turn:
     def browse(self):
         pipe = self.pipeline
         named = pipe.order.merchant or sarvam.named_merchant(pipe.prompt)
-        keys = [
-            k
-            for k in registry()
-            if k not in pipe.market.disabled
-            and (
-                not named or named == k or named == "best" and k in {"swiggy", "zomato"}
-            )
-        ]
+        catalogs = pipe.catalogs or asyncio.run(
+            shopping.discover(pipe.market, named, pipe.progress)
+        )
+        keys = [k for k, items in catalogs.items() if isinstance(items, dict)]
         if not keys:
+            if catalogs:
+                raise CommerceError("No merchant catalog is available right now.")
             raise sarvam.InputError(
                 "Enable a merchant in MCP Servers to start shopping."
             )
-
-        async def catalogs():
-            return await asyncio.gather(*(pipe.market.inventory(k) for k in keys))
-
-        inventories = asyncio.run(catalogs())
         picker = CatalogPicker(
-            catalogs={
-                key: list(items.values())
-                for key, items in zip(keys, inventories, strict=True)
-            }
+            catalogs={key: list(catalogs[key].values()) for key in keys}
         )
         people, _, _ = shopping.group(pipe.prompt, pipe.order)
         self.panel(people, keys[0] if len(keys) == 1 else None, [], {}, None)
@@ -140,7 +132,7 @@ class Turn:
                 resource,
                 {"items": picker.catalogs[merchant], "editable": True},
             )
-        return "What would you like to add, and who’s sharing? Pick a listing or tell me the merchant and bill total."
+        return "What would you like to add, and who’s sharing?"
 
     def proposal(self, preview: Preview):
         best = next((c for c in preview.comparisons if not c.blocked), None)
@@ -149,8 +141,18 @@ class Turn:
         self.panel(preview.participants, merchant, preview.items, preview.shares, best)
         return best
 
-    def preview(self, browse):
+    def preview(self, browse, context):
         pipe = self.pipeline
+        if browse and not pipe.order.items and pipe.order.custom_shares_paise is None:
+            pipe.transcribe()
+            if not pipe.upload and dialogue.BROWSE.search(pipe.prompt):
+                return self.browse()
+            if not pipe.upload and (draft := dialogue.prepare(pipe, context)):
+                self.panel(
+                    draft.participants, draft.merchant, [], {}, None, follow_up=draft
+                )
+                self.send("assistant_delta", {"text": draft.question})
+                return None
         try:
             preview = pipe.preview()
         except shopping.NoMatch:
@@ -164,7 +166,9 @@ class Turn:
         best = self.proposal(preview)
         for item in preview.items:
             if item.seats:
-                inventory = asyncio.run(pipe.market.inventory("district"))
+                inventory = (pipe.catalogs or {}).get("district") or asyncio.run(
+                    pipe.market.inventory("district")
+                )
                 self.send(
                     "ui_block",
                     SeatSelector(product=inventory[item.sku], selected=item.seats),
@@ -250,6 +254,7 @@ def execute(
     mode: str,
     send: Send,
     upload: Upload | None = None,
+    context: FollowUp | None = None,
 ):
     status = "ERROR"
     try:
@@ -260,10 +265,11 @@ def execute(
             if mode == "checkout":
                 status, summary = turn.checkout()
             else:
-                summary = turn.preview(browse=mode == "chat")
+                summary = turn.preview(browse=mode == "chat", context=context)
                 status = "PREVIEW"
-        for text in sarvam.commentary(summary):
-            send("assistant_delta", {"text": text})
+        if summary:
+            for text in sarvam.commentary(summary):
+                send("assistant_delta", {"text": text})
     except (
         sarvam.InputError,
         sarvam.MediaError,

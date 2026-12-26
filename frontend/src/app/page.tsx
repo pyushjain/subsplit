@@ -5,6 +5,8 @@ import { LoaderCircle, PanelRightOpen, SquarePen } from "lucide-react";
 import { Group } from "@/components/agent-card";
 import { Alert, Dialog } from "@/components/common";
 import { HomeHero, Navigation } from "@/components/home-hero";
+import { LandingDetails } from "@/components/landing-details";
+import { examples } from "@/lib/examples";
 import { Marketplace } from "@/components/marketplace";
 import { BillDetails, Bills } from "@/components/results";
 import { Composer } from "@/components/composer";
@@ -30,6 +32,7 @@ import {
   type Turn,
 } from "@/lib/chat";
 import "./chat.css";
+import "./landing.css";
 
 const titles = {
   group: "My Group & Cards",
@@ -64,6 +67,7 @@ export default function Home() {
   const [error, warn] = useState("");
   const [attempt, reconnect] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [demo, setDemo] = useState({ bill: examples[0], run: 0 });
   const lock = useRef(false);
   const roomId = room?.room.id;
   const path = "/" + roomId;
@@ -72,6 +76,10 @@ export default function Home() {
   const disabled = busy || !room || resume;
   const last = turns.at(-1);
   const panel = last?.panel;
+  const followUp =
+    last?.persona === persona && !last.error
+      ? (panel?.follow_up ?? undefined)
+      : undefined;
   const paid = last?.blocks.some((b) => b.type === "receipt_card");
   const preview = last?.blocks.find(
     (b) => b.type === "offer_comparison",
@@ -138,6 +146,7 @@ export default function Home() {
     }
   }
   function clear() {
+    window.scrollTo({ top: 0, behavior: "instant" });
     setTurns([]);
     dirty(false);
     showBills(false);
@@ -148,7 +157,29 @@ export default function Home() {
     if (toBills) dirty(false);
     showBills(toBills);
     open(null);
+    window.scrollTo({
+      top: 0,
+      behavior: toBills || bills ? "instant" : "auto",
+    });
+    if (!toBills && !bills) {
+      document
+        .querySelector<HTMLTextAreaElement>(".composer textarea")
+        ?.focus({ preventScroll: true });
+    }
   }
+  function showDemo(bill = examples[0]) {
+    setDemo((old) => ({ bill, run: old.run + 1 }));
+  }
+  useEffect(() => {
+    if (!demo.run) return;
+    const target = document.getElementById("demo");
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({
+      block:
+        target.offsetHeight + 100 < window.innerHeight ? "center" : "start",
+    });
+  }, [demo]);
   async function refreshServers() {
     setServers(await api<Server[]>(path + "/mcp"));
   }
@@ -167,6 +198,7 @@ export default function Home() {
     };
     open(null);
     showBills(false);
+    if (!last) window.scrollTo({ top: 0, behavior: "instant" });
     dirty(false);
     setTurns((all) => [...all, turn]);
     const change = (updateTurn: (t: Turn) => Turn) =>
@@ -267,7 +299,8 @@ export default function Home() {
         return;
       }
     }
-    send({ message: text }, text, "chat", media);
+    const context = media?.kind === "receipt" ? undefined : followUp;
+    send({ message: text, context }, text, "chat", media);
   }
 
   function reprice() {
@@ -403,20 +436,19 @@ export default function Home() {
       send={submit}
       group={() => open(last ? "context" : "group")}
       people={panel?.participants ?? friends}
+      followUp={!!followUp}
     />
   );
   const landing = !bills && !last;
+  function reconnectRoom() {
+    warn("");
+    reconnect((n) => n + 1);
+  }
   const alert = error && (
     <Alert>
       {error}{" "}
       {!room && (
-        <button
-          className="underline"
-          onClick={() => {
-            warn("");
-            reconnect((n) => n + 1);
-          }}
-        >
+        <button className="underline" onClick={reconnectRoom}>
           Reconnect
         </button>
       )}
@@ -426,6 +458,8 @@ export default function Home() {
     <main id="home" className={landing ? "hero-frame" : "app-shell"}>
       <div className={landing ? "hero" : bills ? "ledger-page" : "workspace"}>
         <Navigation
+          landing={landing}
+          demo={showDemo}
           persona={persona}
           change={switchTo}
           group={actions.group}
@@ -434,11 +468,14 @@ export default function Home() {
           chat={() => navigate(false)}
           servers={() => open("servers")}
           resume={disabled}
+          connected={!!room}
           isBills={bills}
           unpaid={unpaid}
           online={servers.filter((s) => s.health === "online").length}
         />
-        {!view && error && <div className="notice">{alert}</div>}
+        {!view && error && (!landing || room) && (
+          <div className="notice">{alert}</div>
+        )}
         {resume && (
           <div className="notice">
             <Alert>
@@ -471,7 +508,7 @@ export default function Home() {
               />
             </section>
           ) : (
-            <LoaderCircle className="animate-spin mx-auto" />
+            !error && <LoaderCircle className="animate-spin mx-auto" />
           )
         ) : last && room ? (
           <div className="workspace-grid">
@@ -507,15 +544,28 @@ export default function Home() {
           </div>
         ) : (
           <HomeHero
-            disabled={disabled}
-            servers={servers}
-            connect={() => open("servers")}
-            send={submit}
+            disabled={busy || resume}
+            demo={showDemo}
+            pick={(bill) => (room ? submit(bill.prompt) : showDemo(bill))}
           >
             {composer}
+            {!room && error && (
+              <p className="offline" role="status">
+                Chat offline · Examples open in demo mode
+                <button onClick={reconnectRoom}>Reconnect</button>
+              </p>
+            )}
           </HomeHero>
         )}
       </div>
+      {landing && (
+        <LandingDetails
+          run={demo.run}
+          initial={demo.bill}
+          preview={disabled ? undefined : submit}
+          chat={() => navigate(false)}
+        />
+      )}
       {view && (
         <Dialog
           title={titles[view]}

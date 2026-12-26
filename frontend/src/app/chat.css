@@ -6,10 +6,8 @@
 .nav-links button,
 .count,
 .health,
-.merchants button,
 .tools,
 .composer-group,
-.starters button,
 .thread-tools button,
 .assistant-title,
 .steps button,
@@ -47,28 +45,6 @@
   max-width: 680px;
   margin: auto;
   padding: 0 14px;
-}
-.hero {
-  height: auto;
-  min-height: max(660px, calc(100svh - 2 * var(--edge)));
-  display: flex;
-  flex-direction: column;
-}
-.welcome {
-  margin: auto;
-  text-align: center;
-  padding: 30px 12px clamp(44px, 10vh, 130px);
-  width: min(680px, 59vw);
-  animation: enter 0.3s ease-out;
-}
-.welcome h1 {
-  font-size: clamp(48px, min(5.2vw, 9vh), 96px);
-}
-.welcome > p {
-  font-size: clamp(15px, 1.26vw, 21px);
-  margin: 14px auto 26px;
-  text-wrap: balance;
-  font-weight: 480;
 }
 .composer {
   background: #fff;
@@ -128,66 +104,12 @@
 .composer-group .avatar {
   box-shadow: 0 0 0 2px white;
 }
-.starters,
-.merchants {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-  margin-top: 20px;
-}
-.starters button,
-.merchants button {
-  padding: 10px 15px;
-  background: #fffc;
-  border: 1px solid #fff8;
-  backdrop-filter: blur(10px);
-  border-radius: 999px;
-  font-weight: 500;
-  font-size: clamp(12px, 1vw, 14px);
-  transition:
-    background 0.15s,
-    transform 0.15s;
-  box-shadow: 0 2px 6px #201c1408;
-}
-.starters button:hover,
-.merchants button:hover {
-  background: white;
-  transform: translateY(-2px);
-}
-.starters svg {
-  color: #bf572a;
-  flex-shrink: 0;
-}
-.starters button:nth-child(2) svg {
-  color: #6c42bb;
-}
-.starters button:nth-child(3) svg {
-  color: #156495;
-}
-.starters button:nth-child(4) svg {
-  color: #21744c;
-}
-.merchants {
-  gap: 4px;
-  margin-top: 22px;
-}
-.merchants button {
-  padding: 5px 9px;
-  background: #ffffff9c;
-  font-size: 12px;
-  gap: 5px;
-  box-shadow: none;
-  border: 0;
-}
-.merchants i,
 .health i {
   width: 6px;
   height: 6px;
   background: #96958c;
   border-radius: 50%;
 }
-.merchants .online,
 .health .online {
   background: #2a9459;
 }
@@ -693,9 +615,6 @@
   letter-spacing: -0.045em;
 }
 @media (max-width: 1000px) {
-  .welcome {
-    width: min(640px, 75vw);
-  }
   .workspace-grid {
     grid-template-columns: minmax(0, 1fr) 320px;
     padding: 15px;
@@ -748,32 +667,8 @@
   .app-shell .brand {
     font-size: 22px;
   }
-  .welcome {
-    width: min(630px, 98%);
-    padding: 35px 10px 18vh;
-  }
-  .welcome h1 {
-    font-size: clamp(40px, 8vw, 66px);
-  }
-  .welcome > p {
-    margin: 12px auto 20px;
-  }
 }
 @media (max-width: 620px) {
-  .hero {
-    min-height: max(740px, calc(100svh - 2 * var(--edge)));
-  }
-  .welcome {
-    padding: 22px 4px 18vh;
-    max-width: 95%;
-    margin-top: 1vh;
-  }
-  .welcome h1 {
-    font-size: clamp(38px, 10vw, 58px);
-  }
-  .welcome > p {
-    max-width: 290px;
-  }
   .composer {
     border-radius: 21px;
     padding: 12px;
@@ -789,22 +684,6 @@
   .composer-group {
     font-size: 0;
     gap: 0;
-  }
-  .starters {
-    gap: 6px;
-    margin-top: 14px;
-  }
-  .starters button {
-    font-size: 12px;
-    padding: 8px 12px;
-    text-wrap: balance;
-  }
-  .merchants {
-    margin-top: 14px;
-  }
-  .merchants button {
-    font-size: 11px;
-    padding: 5px 8px;
   }
   .turn,
   .compose-bottom {

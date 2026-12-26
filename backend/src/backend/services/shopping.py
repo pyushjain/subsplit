@@ -14,7 +14,15 @@ from backend.services.sarvam import InputError
 PRICE = re.compile(r"(?:₹|\brs\.?|\binr)\s*[\d,.]+|[\d,.]+\s*rupees\b", re.IGNORECASE)
 PURCHASE = re.compile(r"\b(order|book|buy|reserve|get)\b", re.IGNORECASE)
 BILL = re.compile(
-    r"\b\d[\d,.]*(?:\s+(?:for|with|split|all|each|bill)\b|\s*$)", re.IGNORECASE
+    r"\b\d[\d,.]*(?:\s+(?:for|with|split|all|each|bill)\b|\s*[?!]?$)", re.IGNORECASE
+)
+BOOKING = re.compile(
+    r"\b(?:book|reserve|tickets?|seats?|movie|film|showtime|part|chapter|episode)\b",
+    re.IGNORECASE,
+)
+BILL_WORDS = re.compile(r"\b(?:bill|split|paid|spent|total|owe)\b", re.IGNORECASE)
+BUDGET = re.compile(
+    r"\b(?:budget|under|below|up to|at most|less than)\b", re.IGNORECASE
 )
 WORDS = {"one": "1", "two": "2", "three": "3", "four": "4"}
 COUNT = re.compile(
@@ -26,11 +34,42 @@ PER_PERSON = {"movie", "event", "dining", "flight", "bus"}
 
 
 def catalog_request(prompt):
-    """Keep bare merchant totals in the legacy bill path, including two-digit amounts."""
+    """Require evidence of a bill before interpreting a number as money."""
+    if PURCHASE.search(prompt) or BUDGET.search(prompt) or SEAT.search(prompt):
+        return True
+    if BOOKING.search(prompt) and not (
+        PRICE.search(prompt) and BILL_WORDS.search(prompt)
+    ):
+        return True
     if PRICE.search(prompt):
-        return bool(PURCHASE.search(prompt))
-    without_people = COUNT.sub("", prompt)
-    return not BILL.search(without_people) or bool(SEAT.search(prompt))
+        return False
+    without_people = COUNT.sub("", numbers(prompt))
+    return not (
+        BILL.search(without_people)
+        and (
+            sarvam.bill_merchant(prompt)
+            or BILL_WORDS.search(prompt)
+            or re.fullmatch(r"[\d,.]+", prompt)
+        )
+    )
+
+
+def numbers(prompt):
+    return re.sub(
+        r"\b(one|two|three|four)\b",
+        lambda m: WORDS[m[0].lower()],
+        prompt,
+        flags=re.IGNORECASE,
+    )
+
+
+def budget_paise(prompt):
+    amounts = PRICE.findall(prompt)
+    if not amounts:
+        return None
+    if len(amounts) != 1:
+        raise InputError("What’s the maximum you’d like to spend on this order?")
+    return sarvam.explicit_amount(amounts[0])
 
 
 @dataclass
@@ -53,12 +92,19 @@ def group(prompt, order):
     names = [s for s in SLUGS if re.search(rf"\b{s}\b", addressed, re.IGNORECASE)]
     if re.search(r"\b(me|myself)\b", prompt, re.IGNORECASE) and requester not in names:
         names.append(requester)
-    match = COUNT.search(re.sub(r"\b3 idiots\b", "", prompt, flags=re.IGNORECASE))
+    # Don't count a number in a title or a show time as a person.
+    spoken = re.sub(
+        r"\b(?:3 idiots|(?:part|chapter|episode)\s*\d+|\d{1,2}:\d{2})\b",
+        "movie",
+        prompt,
+        flags=re.IGNORECASE,
+    )
+    match = COUNT.search(spoken)
     count = int(match[1] or match[2]) if match else None
     if count is None and (
         ticket_count := re.search(
             r"\b([1-9]\d*)\s+[a-z][\w ]{0,45}\s+(?:tickets?|seats?)\b",
-            re.sub(r"\b3 idiots\b", "movie", prompt, flags=re.IGNORECASE),
+            spoken,
             re.IGNORECASE,
         )
     ):
@@ -84,9 +130,26 @@ def group(prompt, order):
     return people, count, seats
 
 
+def different_edition(text, product):
+    """A title prefix is not evidence that the requested sequel is listed."""
+    if product["category"] != "movie":
+        return False
+    return bool(
+        re.search(
+            rf"\b{re.escape(product['name'])}\b[\s:–-]+"
+            r"(?:(?:(?:part|chapter|episode)\s*|#)(?:\d+|[ivx]+)\b|"
+            r"(?:\d+|ii|iii|iv|vi+)\b(?!:|\s*(?:tickets?|seats?|members?|people|friends?)\b))",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
 def match_product(text, inventory, seats):
     matches = []
     for product in inventory.values():
+        if different_edition(text, product):
+            continue
         if seats and product["seats"] and not set(seats).issubset(product["seats"]):
             continue
         aliases = [product["name"], *product["aliases"]]
@@ -118,12 +181,16 @@ def selections(prompt, inventory, count, people, seats):
         product = match_product(part, inventory, seats)
         if not product:
             return []
-        remaining = COUNT.sub("", part).replace(product["name"], "")
+        remaining = COUNT.sub(
+            "", re.sub(re.escape(product["name"]), "", part, flags=re.IGNORECASE)
+        )
         quantity = re.search(
             r"\b(\d{1,3})\s*(?:x\s*|(?=[a-z]))", remaining, re.IGNORECASE
         )
         category = product["category"]
-        if quantity:
+        if category in ("movie", "event"):
+            units = count or len(people)
+        elif quantity:
             units = int(quantity[1])
         elif category in PER_PERSON:
             units = count or len(people)
@@ -149,20 +216,7 @@ class NoMatch(InputError):
     pass
 
 
-async def baskets(market: Marketplace, order: Order, prompt: str, progress: Progress):
-    budget = None
-    if not order.items and PRICE.search(prompt):
-        # An explicit amount in an ordering request caps the catalog subtotal.
-        budget = sarvam.explicit_amount(prompt)
-        prompt = PRICE.sub("", prompt)
-    prompt = re.sub(
-        r"\b(one|two|three|four)\b",
-        lambda m: WORDS[m[0].lower()],
-        prompt,
-        flags=re.IGNORECASE,
-    )
-    people, count, seats = group(prompt, order)
-    merchant = order.merchant or sarvam.named_merchant(prompt)
+async def discover(market: Marketplace, merchant, progress: Progress):
     if merchant and merchant != "best":
         market.require(merchant)
         names = [merchant]
@@ -174,12 +228,40 @@ async def baskets(market: Marketplace, order: Order, prompt: str, progress: Prog
             and (merchant != "best" or k in ("zomato", "swiggy"))
         ]
 
-    async def build(key):
+    async def search(key):
         with progress.step(
             "MCP_DISCOVERY", key, f"Search {key.title()} catalog"
         ) as step:
             inventory = await market.inventory(key)
             step.detail = f"{len(inventory)} listings"
+            return inventory
+
+    results = await asyncio.gather(*(search(k) for k in names), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException) and not isinstance(
+            result, (CommerceError, InputError)
+        ):
+            raise result
+    return dict(zip(names, results, strict=True))
+
+
+async def baskets(
+    market: Marketplace, order: Order, prompt: str, progress: Progress, catalogs=None
+):
+    from_chat = catalogs is not None
+    budget = budget_paise(prompt) if from_chat or not order.items else None
+    if budget is not None:
+        # An explicit amount in an ordering request caps the catalog subtotal.
+        prompt = PRICE.sub("", prompt)
+    prompt = numbers(prompt)
+    people, count, seats = group(prompt, order)
+    merchant = order.merchant or sarvam.named_merchant(prompt)
+    if catalogs is None:
+        catalogs = await discover(market, merchant, progress)
+
+    def build(key, inventory):
+        if isinstance(inventory, Exception):
+            raise inventory
         choices = order.items or selections(prompt, inventory, count, people, seats)
         if not choices or not all(i.sku in inventory for i in choices):
             return None
@@ -193,7 +275,7 @@ async def baskets(market: Marketplace, order: Order, prompt: str, progress: Prog
             (c for c in ("alcohol", "tobacco") if c in categories), lines[0].category
         )
         if (
-            not order.items
+            (not order.items or from_chat)
             and sarvam.restricted(prompt)
             and sarvam.restricted(prompt) not in categories
         ):
@@ -203,20 +285,25 @@ async def baskets(market: Marketplace, order: Order, prompt: str, progress: Prog
             raise InputError("The basket exceeds the stated budget.")
         return Basket(key, category, gross, lines)
 
-    results = await asyncio.gather(*(build(k) for k in names), return_exceptions=True)
-    found = [b for b in results if isinstance(b, Basket)]
-    unavailable = [
-        k for k, r in zip(names, results, strict=True) if isinstance(r, Exception)
-    ]
-    for result in results:
-        if isinstance(result, Exception) and (
-            not found or not isinstance(result, (CommerceError, InputError))
+    found, errors = [], {}
+    for key, inventory in catalogs.items():
+        if (
+            merchant
+            and key != merchant
+            and not (merchant == "best" and key in ("swiggy", "zomato"))
         ):
-            raise result
+            continue
+        try:
+            if basket := build(key, inventory):
+                found.append(basket)
+        except (CommerceError, InputError) as exc:
+            errors[key] = exc
     if not found:
+        if errors:
+            raise next(iter(errors.values()))
         raise NoMatch(
             "No matching item. Search the marketplace or give a merchant and bill total."
         )
     if len({tuple(i.sku for i in b.lines) for b in found}) != 1:
         raise NoMatch("Multiple products matched. Select a listing in Marketplace.")
-    return found, people, unavailable
+    return found, people, list(errors)

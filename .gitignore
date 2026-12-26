@@ -38,3 +38,6 @@ htmlcov/
 !/frontend/.yarn/plugins
 !/frontend/.yarn/releases
 !/frontend/.yarn/versions
+
+# Supabase CLI cache and local project link
+/supabase/.temp/

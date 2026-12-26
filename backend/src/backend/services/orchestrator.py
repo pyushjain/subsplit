@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 from uuid import UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
@@ -256,6 +257,20 @@ class Pipeline:
         self.tx_id = str(uuid5(UUID(room), f"{target}:{fingerprint}"))
         self.trace: list[Event] = []
         self.mesh = mesh_for(store, room)
+        self.catalogs = None
+
+    @cached_property
+    def market(self):
+        return Marketplace(self.store, self.room)
+
+    def transcribe(self):
+        upload = self.upload
+        if upload and upload.kind == "voice":
+            start = time.perf_counter()
+            with self.progress.step("INTENT", "dictate", "Transcribe voice order"):
+                self.prompt = sarvam.dictate(upload.data, upload.name, upload.mime)
+            self.log(self.requester, "DICTATE", sarvam.elapsed(start))
+            self.upload = None
 
     def log(self, actor, event, latency, **payload):
         self.trace.append(
@@ -285,34 +300,31 @@ class Pipeline:
         self.store.insert("agent_events", rows, unique="id")
 
     def parse(self):
-        prompt = self.order.prompt
+        self.transcribe()
+        prompt = self.prompt
         bill = None
         if upload := self.upload:
             start = time.perf_counter()
-            if upload.kind == "voice":
-                with self.progress.step("INTENT", "dictate", "Transcribe voice order"):
-                    prompt = sarvam.dictate(upload.data, upload.name, upload.mime)
-                self.log(self.requester, "DICTATE", sarvam.elapsed(start))
-            else:
-                with self.progress.step(
-                    "INTENT", "sarvam-vision-v1", "Read receipt with Document AI"
-                ):
-                    bill = sarvam.vision(
-                        upload.data, upload.name, upload.mime, self.tx_id
-                    )
-                self.log(
-                    self.requester,
-                    "VISION",
-                    sarvam.elapsed(start),
-                    items=len(bill.line_items),
-                    service_charge_paise=bill.service_charge_paise,
-                )
-                prompt = f"{bill.merchant} ₹{rupees(bill.gross_paise)} for all 4"
-                if restriction := sarvam.restricted(" ".join(bill.line_items)):
-                    prompt += f" {restriction}"
+            with self.progress.step(
+                "INTENT", "sarvam-vision-v1", "Read receipt with Document AI"
+            ):
+                bill = sarvam.vision(upload.data, upload.name, upload.mime, self.tx_id)
+            self.log(
+                self.requester,
+                "VISION",
+                sarvam.elapsed(start),
+                items=len(bill.line_items),
+                service_charge_paise=bill.service_charge_paise,
+            )
+            prompt = f"{bill.merchant} ₹{rupees(bill.gross_paise)} for all 4"
+            if restriction := sarvam.restricted(" ".join(bill.line_items)):
+                prompt += f" {restriction}"
         self.prompt = prompt
         catalog = bool(
-            self.order.items or not bill and shopping.catalog_request(prompt)
+            self.order.items
+            or self.catalogs is not None
+            or not bill
+            and shopping.catalog_request(prompt)
         )
         actor = "catalog" if catalog else sarvam.SARVAM_MODEL
         with self.progress.step(
@@ -333,12 +345,14 @@ class Pipeline:
         raise missing
 
     def resolve(self, prompt, bill, catalog):
-        self.market = market = Marketplace(self.store, self.room)
+        market = self.market
         start = time.perf_counter()
         self.unavailable = []
         if catalog:
             baskets, self.people, self.unavailable = asyncio.run(
-                shopping.baskets(market, self.order, prompt, self.progress)
+                shopping.baskets(
+                    market, self.order, prompt, self.progress, self.catalogs
+                )
             )
             source = "catalog"
         else:

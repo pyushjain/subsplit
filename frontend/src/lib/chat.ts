@@ -12,6 +12,15 @@ import {
 } from "./subsplit";
 
 export type Shares = Partial<Record<Slug, number>>;
+type FollowUp = {
+  kind: "catalog" | "bill";
+  message: string;
+  question: string;
+  participants: Slug[];
+  merchant: string | null;
+  quantity: number | null;
+  options: string[];
+};
 export type RequestBody = {
   message: string;
   requested_by_slug: Slug;
@@ -22,9 +31,11 @@ export type RequestBody = {
   participant_slugs?: Slug[];
   custom_shares_paise?: Shares;
   max_net_paise?: number;
+  context?: FollowUp;
 };
 export type Media = { kind: "voice" | "receipt"; file: File };
 export type Panel = Pick<RoomState, "agents" | "balances"> & {
+  follow_up?: FollowUp | null;
   message: string;
   merchant: string | null;
   active_merchant: string | null;
@@ -113,6 +124,7 @@ export async function streamTurn(
     form.set("file", media.file);
     form.set("requested_by_slug", body.requested_by_slug);
     form.set("idempotency_key", body.idempotency_key);
+    if (body.context) form.set("context", JSON.stringify(body.context));
     body.participant_slugs?.forEach((s) => form.append("participant_slugs", s));
   }
   const res = await fetch(

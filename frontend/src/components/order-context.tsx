@@ -125,7 +125,9 @@ export function OrderContext({
           <p className="muted my-3">
             {actions.busy
               ? "Checking availability…"
-              : "Choose a listing to compare offers."}
+              : panel?.follow_up
+                ? "Reply in chat to continue."
+                : "Choose a listing to compare offers."}
           </p>
         )}
         {best && (

@@ -1,0 +1,217 @@
+.scenery {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: inherit;
+  background: url(/sky.webp) center / 100% 100% no-repeat;
+}
+.friends {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  translate: -50% 0;
+  height: min(100%, 64vw);
+  width: clamp(100%, 73% + 490px, 111%);
+  overflow: visible;
+}
+.motion-toggle {
+  position: absolute;
+  bottom: clamp(20px, 3vw, 38px);
+  right: clamp(20px, 3vw, 38px);
+  display: grid;
+  place-items: center;
+  color: #492614;
+  width: 36px;
+  height: 36px;
+  background: #ffffff91;
+  border-radius: 50%;
+  backdrop-filter: blur(12px);
+}
+.motion-toggle:hover {
+  background: #fff;
+}
+@media (min-aspect-ratio: 2/1) {
+  .friends {
+    height: clamp(100%, 50vw, 125%);
+    bottom: max(-4%, (100% - 50vw) / 2);
+  }
+}
+@media (max-aspect-ratio: 5/6), (max-width: 700px) {
+  .scenery {
+    background-size: 174% 100%;
+  }
+  .friends {
+    width: 176%;
+    height: min(88vw, 57svh);
+    left: 0;
+    translate: none;
+    bottom: 4%;
+  }
+  .right-friends {
+    transform: translateX(-766px);
+  }
+  .coin-small {
+    translate: 94px 10px;
+  }
+  .foreground {
+    display: none;
+  }
+  .motion-toggle {
+    width: 32px;
+    height: 32px;
+    bottom: 13px;
+    right: 16px;
+  }
+}
+.sunny {
+  transform-origin: 208px 795px;
+  animation: rock 5.4s ease-in-out infinite;
+}
+.coral {
+  animation: peek-out 6s -1s ease-in-out infinite;
+}
+.paw {
+  transform-origin: 201px 359px;
+  animation: wave 6s -1s ease-in-out infinite;
+}
+.violet {
+  transform-origin: 1590px 780px;
+  animation: recline 5.2s -2s ease-in-out infinite;
+}
+.sky-star {
+  transform-origin: 1410px 355px;
+  animation: drift 4.6s ease-in-out infinite;
+}
+.blink {
+  opacity: 0;
+  animation: blink 5.4s linear infinite;
+}
+.coral .blink {
+  animation-delay: -3s;
+}
+.sky-star .blink {
+  animation-delay: -1.35s;
+}
+.violet .blink {
+  animation-delay: -4.4s;
+}
+.coin-low,
+.coin-high,
+.coin-right,
+.coin-small {
+  animation: bob 4.4s ease-in-out infinite;
+}
+.coin-high {
+  transform-origin: 345px 232px;
+}
+.coin-low {
+  transform-origin: 291px 312px;
+  animation-delay: -0.55s;
+}
+.coin-right {
+  transform-origin: 1664px 347px;
+  animation-delay: -1.8s;
+}
+.coin-small {
+  transform-origin: 1314px 530px;
+  animation-delay: -2.7s;
+}
+.scenery.paused * {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion-toggle {
+    display: none;
+  }
+}
+@keyframes rock {
+  0%,
+  100% {
+    transform: rotate(-1.3deg);
+  }
+  46% {
+    transform: rotate(2deg);
+  }
+  64% {
+    transform: rotate(0.5deg);
+  }
+  75% {
+    transform: rotate(1deg);
+  }
+}
+@keyframes peek-out {
+  0%,
+  100% {
+    transform: translate(0, 28px);
+  }
+  25%,
+  54% {
+    transform: translate(0, 12px);
+  }
+  64% {
+    transform: translate(0, 20px);
+  }
+}
+@keyframes wave {
+  0%,
+  20%,
+  58%,
+  100% {
+    transform: rotate(0);
+  }
+  28%,
+  42% {
+    transform: rotate(24deg);
+  }
+  35%,
+  50% {
+    transform: rotate(-4deg);
+  }
+}
+@keyframes recline {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  45% {
+    transform: rotate(3.5deg);
+  }
+  68% {
+    transform: rotate(0.5deg);
+  }
+  79% {
+    transform: rotate(1.5deg);
+  }
+}
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate(-6px, 2px) rotate(3deg);
+  }
+  50% {
+    transform: translate(10px, -36px) rotate(-5deg);
+  }
+}
+@keyframes blink {
+  0%,
+  43%,
+  46.5%,
+  100% {
+    opacity: 0;
+  }
+  44%,
+  45.5% {
+    opacity: 1;
+  }
+}
+@keyframes bob {
+  0%,
+  100% {
+    transform: translateY(4px) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(4deg);
+  }
+}

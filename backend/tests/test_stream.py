@@ -434,3 +434,190 @@ def test_stream_resume_custom_split_after_receipt(api, room, store, monkeypatch)
     )
     assert [s["share_paise"] for s in store.tables["splits"]] == list(CUSTOM.values())
     assert len(store.tables["transactions"]) == 1
+
+
+def ask(api, room, message, context=None, **fields):
+    stream = events(
+        api.post(
+            room + "/chat/stream",
+            json={
+                "message": message,
+                "context": context,
+                **fields,
+            },
+        )
+    )
+    assert stream[-1][1]["status"] == "PREVIEW", stream[-2]
+    assert all(s["status"] == "done" for s in steps(stream))
+    panel = next(d for k, d in stream if k == "side_panel")
+    text = "".join(d["text"] for k, d in stream if k == "assistant_delta")
+    return stream, panel, text
+
+
+@pytest.mark.parametrize(
+    ("reply", "sku", "row"),
+    [
+        ("Classic please", "film-0-classic", "A"),
+        ("the recliners", "film-0-recliner", "D"),
+        ("21:00", "film-0-recliner", "D"),
+        ("Interstellar instead", "film-1-classic", "A"),
+    ],
+)
+def test_unlisted_edition_asks_before_quoting(api, room, store, reply, sku, row):
+    stream, panel, text = ask(api, room, "Can you book 3 tickets for Dune part 3")
+    assert "Dune" in text and "3 tickets" in text and "?" in text
+    assert "Classic" in text and "Recliner" in text and "total" not in text
+    assert panel["participants"] == ["you", "bobby", "priya"]
+    assert panel["gross_paise"] == 0 and panel["best_quote"] is None
+    assert not blocks(stream)
+    assert [s["actor"] for s in steps(stream) if s["phase"] == "MCP_DISCOVERY"] == [
+        "district"
+    ]
+    assert not any(s["phase"] in ("GET_OFFERS", "MCP_CHECKOUT") for s in steps(stream))
+    result, updated, _ = ask(api, room, reply, panel["follow_up"])
+    (line,) = updated["cart"]
+    assert line["sku"] == sku and line["quantity"] == 3
+    assert line["seats"] == [row + "1", row + "2", row + "3"]
+    assert updated["participants"] == panel["participants"]
+    assert "offer_comparison" in blocks(result) and not store.tables["transactions"]
+
+
+def test_missing_movie_and_topic_change(api, room, store):
+    _, panel, text = ask(
+        api, room, "Could you book two movie tickets?", requested_by_slug="priya"
+    )
+    assert "movie" in text and "total" not in text
+    draft = panel["follow_up"]
+    _, film, _ = ask(api, room, "3 Idiots", draft, requested_by_slug="priya")
+    assert film["cart"][0]["quantity"] == 2
+    assert film["participants"] == ["priya", "you"]
+    _, food, _ = ask(api, room, "Order 4 pizzas for everyone", draft)
+    assert food["merchant"] == "zomato" and len(food["participants"]) == 4
+    assert not store.tables["transactions"]
+
+
+@pytest.mark.parametrize(
+    ("first", "answer", "keyword"),
+    [
+        ("Split my Zomato bill with Bobby and Priya", "₹1200", "amount"),
+        ("Split ₹1,200 for Bobby and Priya", "Zomato", "merchant"),
+        ("Zomato ₹900 or ₹1200 for Bobby and Priya", "1200", "amount"),
+    ],
+)
+def test_clarify_bill_fields(api, room, first, answer, keyword):
+    _, panel, text = ask(api, room, first)
+    assert keyword in text and "?" in text
+    _, final, _ = ask(api, room, answer, panel["follow_up"])
+    assert final["gross_paise"] == 120000
+    assert final["active_merchant"] == "zomato"
+    assert final["participants"] == ["bobby", "priya"]
+
+
+def test_grounding_and_invalid_model_suggestion(api, room, store, monkeypatch):
+    guide = Mock(
+        return_value=sarvam.Guidance(
+            action="clarify",
+            continuation=False,
+            skus=["film-0-recliner"],
+            quantity=2,
+            participants=[],
+            reply="Would you like Dune at AMB Cinemas?",
+        )
+    )
+    monkeypatch.setattr(sarvam, "guide", guide)
+    _, panel, text = ask(api, room, "Any ideas for two movie tickets?")
+    data = guide.call_args.args[0]
+    assert data["requester"] == "you" and data["parsed"]["count"] == 2
+    assert set(data["search_catalog"]) == {"district"}
+    assert data["search_catalog"]["district"][0]["price_paise"] == 35000
+    assert "vault" not in str(data) and "room_id" not in str(data)
+    assert text == guide.return_value.reply
+    guide.return_value = sarvam.Guidance(
+        action="preview",
+        continuation=True,
+        skus=["nonexistent"],
+        quantity=99,
+        participants=[],
+        reply="",
+    )
+    _, updated, _ = ask(api, room, "Yes", panel["follow_up"])
+    assert guide.call_args.args[0]["previous"]["question"] == text
+    assert updated["cart"][0]["sku"] == "film-0-recliner"
+    assert updated["cart"][0]["quantity"] == 2
+    assert not store.tables["transactions"]
+
+
+def test_missing_quantity_and_voice_reply(api, room, store, monkeypatch):
+    _, panel, text = ask(api, room, "Can you book Dune recliners?")
+    assert "How many tickets" in text and not panel["cart"]
+    draft = panel["follow_up"]
+    _, preview, _ = ask(api, room, "3", draft)
+    assert preview["cart"][0]["seats"] == ["D1", "D2", "D3"]
+    assert len(preview["participants"]) == 3
+    transcribe = Mock(return_value="two please")
+    monkeypatch.setattr(sarvam, "dictate", transcribe)
+    stream = events(
+        api.post(
+            room + "/chat/stream/voice",
+            files={"file": ("sample", b"test", "audio/webm")},
+            data={"context": json.dumps(draft)},
+        )
+    )
+    transcribe.assert_called_once()
+    assert blocks(stream)["seat_selector"]["selected"] == ["D1", "D2"]
+    assert not store.tables["transactions"]
+
+
+def test_edition_alternatives_use_current_stock(api, room, store):
+    assert api.patch(
+        room + "/mcp/district/stock/film-0-classic", json={"stock": 2}
+    ).is_success
+    _, panel, text = ask(api, room, "Book three tickets for Dune: Part Two")
+    assert "Classic" not in text and "₹650" in text
+    assert panel["follow_up"]["options"] == ["film-0-recliner"]
+    assert api.patch(
+        room + "/mcp/district/stock/film-0-recliner", json={"stock": 0}
+    ).is_success
+    stream = events(
+        api.post(
+            room + "/chat/stream",
+            json={"context": panel["follow_up"], "message": "yes"},
+        )
+    )
+    assert "offer_comparison" not in blocks(stream)
+    assert not store.tables["transactions"]
+
+
+def test_unrelated_request_drops_pending_group(api, room):
+    _, panel, _ = ask(api, room, "I need three movie tickets")
+    _, pizza, _ = ask(api, room, "2 pizzas", panel["follow_up"])
+    assert pizza["cart"][0]["quantity"] == 2 and len(pizza["participants"]) == 4
+
+
+def test_chat_context_never_changes_checkout(api, room, store):
+    _, panel, _ = ask(api, room, "I need three movie tickets")
+    stream = events(
+        api.post(
+            room + "/chat/stream",
+            json={"mode": "checkout", "message": "yes", "context": panel["follow_up"]},
+        )
+    )
+    assert stream[-1][1]["status"] == "ERROR" and not store.tables["transactions"]
+
+
+@pytest.mark.parametrize(
+    ("request_text", "answer", "sku"),
+    [
+        ("Can you book a flight for 2 people?", "Goa", "goa"),
+        ("I want to order food for two", "biryani", "biryani"),
+    ],
+)
+def test_follow_up_keeps_request_details_across_merchants(
+    api, room, request_text, answer, sku
+):
+    _, panel, text = ask(api, room, request_text)
+    assert "?" in text and "total" not in text
+    _, final, _ = ask(api, room, answer, panel["follow_up"])
+    assert final["cart"][0]["sku"] == sku
+    assert final["cart"][0]["quantity"] == 2
+    assert final["participants"] == ["you", "bobby"]

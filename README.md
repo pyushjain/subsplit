@@ -12,11 +12,14 @@ In this example, picking Bobby saves the group **an extra ₹200** over your car
 
 ## Try the chat workspace
 
-After [local setup](#run-locally), open **Chat**. Type a bill, pick a starter, record a voice order or attach a receipt. A merchant pill opens its catalog. The first turn previews the order. Only **Checkout & Split** creates a sandbox bill. For an existing database, apply [marketplace.sql](supabase/marketplace.sql) first.
+Select **Try demo** for a three-step walkthrough. Choose a sample bill, compare card offers and mark a share as paid back. The walkthrough uses examples that run in the browser. It works without an API connection and leaves your room unchanged.
+
+After [local setup](#run-locally), choose **Try in chat** to preview the same request using your group's current cards and limits. You can also type a bill, pick a starter, record a voice order or attach a receipt. Type `Browse Blinkit` to open a catalog. Only **Checkout & Split** creates a sandbox bill. For an existing database, apply [marketplace.sql](supabase/marketplace.sql) first.
 
 | Prompt or selection | Expected result |
 | --- | --- |
 | `Book Dune for 3 members` | District selects A1–A3 at ₹350 each. Priya’s Axis BOGO saves ₹350. The group splits ₹700. Ask for Dune recliners to try the SBI offer instead. |
+| `Can you book 3 tickets for Dune part 3?` | District lists Dune without a part number. SubSplit asks whether you want that listing. Reply `Classic` or `recliners` to preview three tickets, or name a different film. |
 | `Order ₹2,000 biryani for all 4` | Four portions cost ₹2,000 at both stores. Bobby’s Swiggy HDFC saves ₹420 on Swiggy, beating Zomato by ₹120. |
 | `Book a table for 4 on Swiggy Dineout` | A dinner booking is priced per guest. Dineout coupons apply to dining. |
 | `Blinkit 2 chips and 1 salsa` | The receipt lists both products. Try adding beer or cigarettes to see the new room’s blocked categories. |
@@ -24,10 +27,11 @@ After [local setup](#run-locally), open **Chat**. Type a bill, pick a starter, r
 
 ![Biryani quote comparing Swiggy and Zomato with group shares and the order summary](docs/chat.png)
 
+- **Follow-up questions** keep the current request in the chat. Try `Book two movie tickets`, then answer with just the title. For an existing bill, you can give the merchant and amount in separate replies. Use **New chat** to clear the draft.
 - **Agent Steps** shows live tool activity, timings and approval decisions. Open the merchant’s inline app to inspect its own offer or receipt.
 - **Group & Order Details** lets you change participants, card settings and quantities. On mobile use **Group & order**. A group size without names selects the requester first, then friends in room order.
 - **Uneven** accepts rupee shares with up to two decimal places. **By item** assigns each basket line to a friend and distributes the discount proportionally. Choose **Apply split** to check the total before checkout.
-- **MCP Servers** lists the five Streamable HTTP endpoints, health, tools and widgets. Copy an endpoint to connect an MCP client. Custom HTTPS servers are read-only. **Inventory** edits room stock while preserving paid and pending reservations.
+- **Profile → MCP Servers** on the home screen lists the five Streamable HTTP endpoints, health, tools and widgets. Copy an endpoint to connect an MCP client. Custom HTTPS servers are read-only. **Inventory** edits room stock while preserving paid and pending reservations.
 
 ## Judge walkthrough
 

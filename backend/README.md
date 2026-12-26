@@ -60,7 +60,7 @@ curl -fsS -X DELETE "$api/rooms/${room:?Create a test room first}"
 | `POST /mcp` | Toggle `{"merchant":"swiggy","enabled":false}` or connect `{"url":"https://example.com/mcp"}`. |
 | `PATCH /mcp/{merchant}/stock/{sku}` | Set available units with `{"stock":12}`. The server protects reserved seats. |
 | `GET /mcp/{merchant}/widget/{resource_name}` | Read listed HTML using the resource key returned by `GET /mcp`. |
-| `POST /chat/stream` | Stream a chat turn. The default mode previews purchases and offers a catalog for incomplete requests. |
+| `POST /chat/stream` | Stream a chat turn. The default mode previews purchases, asks for missing details or opens a catalog on request. |
 | `POST /chat/stream/voice` and `POST /chat/stream/receipt` | Preview a multipart `file` using Dictate or Document AI. |
 | `POST /orders/stream` | Stream the same checkout as `/orders/run`. Use `?mode=preview` to quote only. |
 | `POST /orders/preview` | Check stock, get quotes and evaluate local eligibility without calling checkout or reserving inventory. |
@@ -85,6 +85,8 @@ curl -N "$base/chat/stream" -H 'Content-Type: application/json' \
 ```
 
 - Chat uses `message`, `active_merchant` and `cart` for the order fields `prompt`, `merchant` and `items`. Use `mode: "chat"` for browsing, `"preview"` for a quote or `"checkout"` to pay. Media turns return the resolved message in `side_panel`. Pass the selected SKUs, quantities, seats and participants for follow-up turns.
+- When `side_panel.follow_up` is present, display the question from `assistant_delta` and pass the draft as `context` alongside the next chat message. For voice replies, serialize it as a JSON form field. A clarification ends with `PREVIEW` and creates no reservation. Clear the draft on a new chat or profile change. Preview and checkout modes ignore this field.
+- The [chat interpreter](src/backend/services/dialogue.py) sends the current request, draft, group slugs and enabled local catalog data to Sarvam for structured guidance. It checks suggested SKUs against current room inventory. Local matching handles common requests when the model is unavailable. Prices, availability and offer comparisons come from the merchant tools.
 - JSON previews and orders accept `custom_shares_paise`. Supply every participant exactly once with nonnegative integer amounts totaling the eligible net price. Omitting this map gives the deterministic even split. Checkout rechecks shares before reservation, including after a payer fallback.
 - The [SSE route](src/backend/api/routes/stream.py) emits named JSON events. Merge `step` by ID, append `assistant_delta.text`, render [typed cards](src/backend/models/stream.py) from `ui_block.type` and use `mcp_widget.resource` for the room widget URL. Replace the order context on `side_panel`. A paid `receipt_card.result` includes the order, split verdicts and optional WAV audio. If Sarvam is unavailable, the API uses a summary from the actual quote or receipt.
 - Request schema or file errors use HTTP status codes before streaming. During a stream, handle `error` followed by `done`. Final statuses are `PREVIEW`, `PAID`, `REFUSED` and `ERROR`. A disconnected checkout may still complete. Retry with the same key and payload.
