@@ -3,6 +3,7 @@ import {
   ArrowDown,
   Check,
   ChevronDown,
+  History,
   Menu,
   MessageCircle,
   Network,
@@ -24,6 +25,8 @@ type NavProps = {
   reset: () => void;
   bills: () => void;
   chat: () => void;
+  home: () => void;
+  history?: () => void;
   servers: () => void;
   resume: boolean;
   connected: boolean;
@@ -40,6 +43,8 @@ export function Navigation({
   reset,
   bills,
   chat,
+  home,
+  history,
   servers,
   resume,
   connected,
@@ -100,7 +105,7 @@ export function Navigation({
       <Brand
         onClick={() => {
           setMenu(null);
-          chat();
+          home();
         }}
       />
       <nav
@@ -112,16 +117,23 @@ export function Navigation({
           <MessageCircle size={16} />
           Chat
         </button>
+        {history && (
+          <button onClick={history}>
+            <History size={16} />
+            Past chats
+          </button>
+        )}
         <button onClick={bills} aria-current={isBills ? "page" : undefined}>
           <ReceiptText size={16} />
           Bills {!!unpaid && <span className="count">{unpaid}</span>}
         </button>
-        {landing ? (
+        {landing && !history && (
           <button onClick={group}>
             <UsersRound size={17} />
             My group
           </button>
-        ) : (
+        )}
+        {!landing && (
           <button onClick={servers}>
             <Network size={16} />
             MCP Servers <span className="count online">{online}</span>

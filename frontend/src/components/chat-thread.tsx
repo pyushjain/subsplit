@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  ArrowDown,
   Check,
   ChevronDown,
   CircleAlert,
+  GitCompareArrows,
   LoaderCircle,
+  RefreshCw,
+  ShoppingBasket,
   PanelsTopLeft,
   ShieldCheck,
   Sparkles,
@@ -35,23 +39,28 @@ export type Actions = {
   dirty: (value: boolean) => void;
   apply: (shares?: Shares) => void;
   checkout: () => void;
+  refresh?: () => void;
   change: (merchant: string, item: Selection) => void;
   confirm: (id: string, settle: boolean) => Promise<boolean>;
   group: () => void;
 };
 
 function Steps({ steps, finished }: { steps: AgentStep[]; finished: boolean }) {
-  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const [open, setExpanded] = useState(false);
   const running = steps.filter((s) => s.status === "running");
-  const open = expanded ?? (!finished && running.length > 0);
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
     if (!finished && list.current)
       list.current.scrollTop = list.current.scrollHeight;
   }, [finished, steps.length]);
+  if (!steps.length && finished) return null;
   return (
     <div className="steps">
-      <button aria-expanded={open} onClick={() => setExpanded(!open)}>
+      <button
+        aria-expanded={open}
+        disabled={!steps.length}
+        onClick={() => setExpanded(!open)}
+      >
         {finished ? (
           steps.some((s) => s.status === "error") ? (
             <CircleAlert size={15} />
@@ -61,10 +70,11 @@ function Steps({ steps, finished }: { steps: AgentStep[]; finished: boolean }) {
         ) : (
           <LoaderCircle size={15} className="animate-spin" />
         )}
-        Agent Steps · {steps.length}
-        {!open && !finished && running.length > 0 && (
-          <span>{running.at(-1)?.label}</span>
-        )}
+        <span>
+          {finished
+            ? "Agent steps · " + steps.length
+            : running.at(-1)?.label || "Working…"}
+        </span>
         <ChevronDown size={14} className={open ? "rotate-180" : ""} />
       </button>
       {open && (
@@ -93,20 +103,24 @@ function Steps({ steps, finished }: { steps: AgentStep[]; finished: boolean }) {
   );
 }
 
-export function Checkout({ actions }: { actions: Actions }) {
+function Checkout({ actions }: { actions: Actions }) {
   return (
     <button
       className="pill primary compact checkout"
       disabled={actions.busy || actions.editing}
-      onClick={actions.checkout}
+      onClick={actions.refresh ?? actions.checkout}
     >
-      <ShieldCheck size={17} />
-      {actions.editing ? "Apply split first" : "Checkout & Split"}
+      {actions.refresh ? <RefreshCw size={16} /> : <ShieldCheck size={17} />}
+      {actions.editing
+        ? "Apply split first"
+        : actions.refresh
+          ? "Refresh offers"
+          : "Checkout & Split"}
     </button>
   );
 }
 
-function OfferComparisonCard({
+function OfferComparison({
   choices,
   actions,
   unavailable,
@@ -120,21 +134,27 @@ function OfferComparisonCard({
   const stores = [...new Set(choices.map((c) => c.merchant))];
   const people = [...new Set(choices.map((c) => c.payer))];
   return (
-    <section className="chat-card offers">
+    <>
       {best ? (
         <div className="winner">
-          <div className="flex items-center gap-2 text-xs font-semibold">
-            <Sparkles size={15} />
-            Best available offer
+          <div className="card-head">
+            <span className="best-label">
+              <Sparkles size={15} />
+              {actions.refresh ? "Saved offer" : "Best offer"}
+            </span>
+            <span className="discount">Save {price(best.discount_paise)}</span>
           </div>
           <div className="card-head">
-            <h3 className="capitalize">
-              {best.merchant} · {names[best.payer]}
-            </h3>
-            <strong>{price(best.net_paise)}</strong>
+            <h3 className="capitalize">{best.merchant}</h3>
+            <div className="winning-price">
+              <s>{price(best.gross_paise)}</s>
+              <strong>{price(best.net_paise)}</strong>
+            </div>
           </div>
           <p>
-            {best.card_label} · {best.coupon} saves {price(best.discount_paise)}
+            <Avatar slug={best.payer} size={22} />
+            {names[best.payer]} · {best.card_label}
+            <span>{best.coupon}</span>
           </p>
           {other && other.net_paise > best.net_paise && (
             <p>
@@ -152,56 +172,63 @@ function OfferComparisonCard({
           </button>
         </Alert>
       )}
-      <div className="quote-table">
-        <table>
-          <caption>Offer War · {choices.length} quotes</caption>
-          <thead>
-            <tr>
-              <th>Card</th>
-              {stores.map((s) => (
-                <th key={s}>{s}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {people.map((slug) => (
-              <tr key={slug}>
-                <th scope="row">
-                  {names[slug]}
-                  <small>
-                    {choices.find((c) => c.payer === slug)?.card_label}
-                  </small>
-                </th>
-                {stores.map((store) => {
-                  const c = choices.find(
-                    (q) => q.merchant === store && q.payer === slug,
-                  );
-                  return c ? (
-                    <td
-                      className={
-                        c === best ? "winning" : c.blocked ? "blocked" : ""
-                      }
-                      key={store}
-                    >
-                      <b>{price(c.net_paise)}</b>
-                      <small>{c.blocked || c.coupon}</small>
-                    </td>
-                  ) : (
-                    <td key={store}>—</td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {choices.length > 0 && (
+        <details className="compare-offers" open={!best}>
+          <summary>
+            <GitCompareArrows size={16} />
+            Compare {choices.length} {choices.length === 1 ? "offer" : "offers"}
+            <ChevronDown size={16} />
+          </summary>
+          <div className="quote-table">
+            <table aria-label="Offers by card and merchant">
+              <thead>
+                <tr>
+                  <th>Card</th>
+                  {stores.map((s) => (
+                    <th key={s}>{s}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {people.map((slug) => (
+                  <tr key={slug}>
+                    <th scope="row">
+                      {names[slug]}
+                      <small>
+                        {choices.find((c) => c.payer === slug)?.card_label}
+                      </small>
+                    </th>
+                    {stores.map((store) => {
+                      const c = choices.find(
+                        (q) => q.merchant === store && q.payer === slug,
+                      );
+                      return c ? (
+                        <td
+                          className={
+                            c === best ? "winning" : c.blocked ? "blocked" : ""
+                          }
+                          key={store}
+                        >
+                          <b>{price(c.net_paise)}</b>
+                          <small>{c.blocked || c.coupon}</small>
+                        </td>
+                      ) : (
+                        <td key={store}>—</td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
       {!!unavailable.length && (
         <p className="text-xs muted mb-3">
           Unavailable · {unavailable.join(", ")}
         </p>
       )}
-      {best && <Checkout actions={actions} />}
-    </section>
+    </>
   );
 }
 
@@ -220,18 +247,20 @@ function CatalogPicker({
   const merchant = server.merchant;
   return (
     <div className="picker">
-      <div className="catalog-tabs">
-        {servers.map((s, i) => (
-          <button
-            key={s.merchant}
-            className="preset capitalize"
-            aria-pressed={s === server}
-            onClick={() => select(i)}
-          >
-            {s.merchant}
-          </button>
-        ))}
-      </div>
+      {servers.length > 1 && (
+        <div className="catalog-tabs">
+          {servers.map((s, i) => (
+            <button
+              key={s.merchant}
+              className="preset capitalize"
+              aria-pressed={s === server}
+              onClick={() => select(i)}
+            >
+              {s.merchant}
+            </button>
+          ))}
+        </div>
+      )}
       <Catalog
         key={merchant}
         server={server}
@@ -260,6 +289,7 @@ function Cards({
   servers: Server[];
   active: boolean;
 }) {
+  const [tool, showTool] = useState<"basket" | "widget" | null>(null);
   const { panel, widget } = turn;
   const paid = turn.blocks.find((b) => b.type === "receipt_card")?.result;
   if (!panel) return null;
@@ -288,6 +318,15 @@ function Cards({
   const builtins = servers.filter(
     (s) => s.merchant === panel.merchant && s.enabled && s.items,
   );
+  const canEdit =
+    active && !paid && panel.cart.length > 0 && builtins.length > 0;
+  const offer = turn.blocks.find((b) => b.type === "offer_comparison");
+  const split = turn.blocks.find((b) => b.type === "split_editor");
+  const showWidget =
+    widget &&
+    !paid &&
+    active &&
+    !(actions.refresh && widget.resource === "offer-card");
   return (
     <>
       {turn.blocks.map((block) => {
@@ -314,12 +353,15 @@ function Cards({
           }
           case "seat_selector":
             return (
-              <section key={block.product.sku} className="chat-card">
-                <div className="card-head">
-                  <h3>{block.product.name}</h3>
-                  <b>{price(block.product.price_paise)} per seat</b>
-                </div>
-                <p className="muted">{block.product.detail}</p>
+              <details key={block.product.sku} className="chat-card inline-app">
+                <summary>
+                  {block.product.name} · {block.selected.join(", ")}
+                  <ChevronDown size={16} />
+                </summary>
+                <p className="muted">
+                  {block.product.detail} · {price(block.product.price_paise)}{" "}
+                  per seat
+                </p>
                 <fieldset disabled={actions.busy}>
                   <SeatMap
                     item={block.product}
@@ -333,28 +375,7 @@ function Cards({
                     }
                   />
                 </fieldset>
-              </section>
-            );
-          case "offer_comparison":
-            return (
-              <OfferComparisonCard
-                key={block.type}
-                choices={block.preview.comparisons}
-                unavailable={block.preview.unavailable}
-                actions={actions}
-              />
-            );
-          case "split_editor":
-            return (
-              <SplitEditor
-                key={block.type}
-                shares={block.shares}
-                custom={block.custom}
-                items={panel.cart}
-                busy={actions.busy}
-                apply={actions.apply}
-                dirty={actions.dirty}
-              />
+              </details>
             );
           case "receipt_card": {
             const tx = block.result.transaction;
@@ -381,40 +402,66 @@ function Cards({
           }
         }
       })}
-      {active && !paid && panel.cart.length > 0 && builtins.length > 0 && (
-        <details className="chat-card inline-app">
-          <summary>
-            Edit basket · <span className="capitalize">{panel.merchant}</span>
-          </summary>
-          <CatalogPicker servers={builtins} panel={panel} actions={actions} />
-        </details>
-      )}
-      {widget && (
-        <details
-          className="chat-card inline-app"
-          open={
-            widget.resource !== "offer-card" &&
-            widget.resource !== "receipt-card"
-          }
-        >
-          <summary>
-            <PanelsTopLeft size={16} />
-            {widget.title}
-            <small>
-              ui://{widget.merchant}/{widget.resource}
-            </small>
-          </summary>
-          <div inert={actions.busy || actions.editing}>
-            <Widget
-              room={room.room.id}
-              {...widget}
-              onSelect={(sku, quantity, seats) =>
-                actions.change(widget.merchant, { sku, quantity, seats })
-              }
-              onCheckout={active && !paid ? actions.checkout : undefined}
+      {(offer || showWidget) && (
+        <section className="chat-card offers">
+          {offer && (
+            <OfferComparison
+              choices={offer.preview.comparisons}
+              unavailable={offer.preview.unavailable}
+              actions={actions}
             />
-          </div>
-        </details>
+          )}
+          {split && (
+            <SplitEditor
+              shares={split.shares}
+              custom={split.custom}
+              items={panel.cart}
+              busy={actions.busy}
+              apply={actions.apply}
+              dirty={actions.dirty}
+            />
+          )}
+          {(canEdit || showWidget || (offer && panel.best_quote)) && (
+            <div className="offer-actions">
+              {canEdit && (
+                <button
+                  className="offer-tool"
+                  aria-expanded={tool === "basket"}
+                  onClick={() => showTool(tool === "basket" ? null : "basket")}
+                >
+                  <ShoppingBasket size={17} /> Edit basket
+                </button>
+              )}
+              {showWidget && (
+                <button
+                  className="offer-tool"
+                  aria-expanded={tool === "widget"}
+                  title={widget.title}
+                  onClick={() => showTool(tool === "widget" ? null : "widget")}
+                >
+                  <PanelsTopLeft size={16} />{" "}
+                  <span className="capitalize">{widget.merchant}</span> app
+                </button>
+              )}
+              {offer && panel.best_quote && <Checkout actions={actions} />}
+            </div>
+          )}
+          {tool === "basket" && canEdit && (
+            <CatalogPicker servers={builtins} panel={panel} actions={actions} />
+          )}
+          {tool === "widget" && showWidget && (
+            <div inert={actions.busy || actions.editing}>
+              <Widget
+                room={room.room.id}
+                {...widget}
+                onSelect={(sku, quantity, seats) =>
+                  actions.change(widget.merchant, { sku, quantity, seats })
+                }
+                onCheckout={offer ? actions.checkout : undefined}
+              />
+            </div>
+          )}
+        </section>
       )}
     </>
   );
@@ -433,38 +480,98 @@ export function ChatThread({
 }) {
   const thread = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
+  const [away, setAway] = useState(false);
+  const follow = useRef({ id: "", position: 0 });
+  // Follow incoming content until the question reaches the top. A manual
+  // scroll stops following, even if more stream events arrive afterwards.
+  useLayoutEffect(() => {
+    const container = thread.current;
+    const end = container?.lastElementChild as HTMLElement | null;
+    if (!container || !end || !last) return;
+    const previous = follow.current;
+    if (
+      last.id === previous.id &&
+      Math.abs(previous.position - container.scrollTop) > 2
+    )
+      return;
+    const promptHeight = end.firstElementChild?.clientHeight ?? 0;
+    container.scrollTop = end.offsetTop + Math.max(0, promptHeight - 100);
+    follow.current = { id: last.id, position: container.scrollTop };
+  }, [last]);
+
   useEffect(() => {
     const container = thread.current;
-    if (!container) return;
-    const end = container.lastElementChild as HTMLElement | null;
-    if (end) container.scrollTo({ top: end.offsetTop, behavior: "instant" });
-  }, [last?.id, last?.finished, last?.blocks.length]);
+    const end = container?.lastElementChild as HTMLElement | null;
+    if (!container || !end) return;
+    const update = () => {
+      const top = Math.min(
+        end.offsetTop,
+        container.scrollHeight - container.clientHeight,
+      );
+      setAway(container.scrollTop < top - 60);
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(container);
+    observer.observe(end);
+    container.addEventListener("scroll", update, { passive: true });
+    return () => {
+      observer.disconnect();
+      container.removeEventListener("scroll", update);
+    };
+  }, [last?.id]);
   return (
-    <div className="thread" ref={thread} role="log" aria-label="Conversation">
-      {turns.map((turn) => (
-        <article key={turn.id} className="turn">
-          <div className="user-message">
-            <span>{turn.user}</span>
-            <Avatar slug={turn.persona} size={32} />
-          </div>
-          <div className="assistant-message">
-            <div className="assistant-title">
-              <i />
-              SubSplit
+    <div className="thread-frame">
+      <div className="thread" ref={thread} role="log" aria-label="Conversation">
+        {turns.map((turn) => (
+          <article key={turn.id} className="turn" data-running={!turn.finished}>
+            <div className="user-message">
+              <span>{turn.user}</span>
+              <Avatar slug={turn.persona} size={32} />
             </div>
-            <Steps steps={turn.steps} finished={!!turn.finished} />
-            {turn.reply && <p className="reply">{turn.reply}</p>}
-            {turn.error && <Alert>{turn.error}</Alert>}
-            <Cards
-              turn={turn}
-              room={room}
-              servers={servers}
-              actions={actions}
-              active={turn === last && !turn.error}
-            />
-          </div>
-        </article>
-      ))}
+            <div className="assistant-message">
+              <div className="assistant-head">
+                <div className="assistant-title">
+                  <i />
+                  SubSplit
+                </div>
+                <Steps steps={turn.steps} finished={!!turn.finished} />
+              </div>
+              {(turn.reply || (!turn.finished && !turn.error)) && (
+                <p className="reply">
+                  {turn.reply || (
+                    <span className="typing" aria-label="Thinking">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  )}
+                </p>
+              )}
+              {turn.error && <Alert>{turn.error}</Alert>}
+              <Cards
+                turn={turn}
+                room={room}
+                servers={servers}
+                actions={actions}
+                active={turn === last && !turn.error}
+              />
+            </div>
+          </article>
+        ))}
+      </div>
+      {away && (
+        <button
+          className="jump-latest icon-button"
+          aria-label="Jump to latest"
+          onClick={() => {
+            const el = thread.current;
+            if (el)
+              el.scrollTop = (el.lastElementChild as HTMLElement).offsetTop;
+          }}
+        >
+          <ArrowDown size={17} />
+        </button>
+      )}
     </div>
   );
 }

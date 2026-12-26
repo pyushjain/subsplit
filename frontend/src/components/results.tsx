@@ -48,11 +48,13 @@ function status(splits: Split[]) {
 export function Bills({
   room,
   split,
+  disabled,
   group,
   select,
 }: {
   room: RoomState;
   split: () => void;
+  disabled: boolean;
   group: () => void;
   select: (id: string) => void;
 }) {
@@ -68,7 +70,11 @@ export function Bills({
     <>
       <div className="flex items-center justify-between gap-3 mb-8">
         <h2 className="section-title">My bills</h2>
-        <button className="pill primary compact" onClick={split}>
+        <button
+          className="pill primary compact"
+          disabled={disabled}
+          onClick={split}
+        >
           <Plus size={18} />
           Split a bill
         </button>

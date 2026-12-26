@@ -1,15 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, PanelRightOpen, SquarePen } from "lucide-react";
+import { History, LoaderCircle, PanelRightOpen, SquarePen } from "lucide-react";
 import { Group } from "@/components/agent-card";
-import { Alert, Dialog } from "@/components/common";
+import { Alert, Avatar, Dialog } from "@/components/common";
 import { HomeHero, Navigation } from "@/components/home-hero";
 import { LandingDetails } from "@/components/landing-details";
 import { examples } from "@/lib/examples";
 import { Marketplace } from "@/components/marketplace";
 import { BillDetails, Bills } from "@/components/results";
 import { Composer } from "@/components/composer";
+import { ChatHistory } from "@/components/chat-history";
+import {
+  clearConversations,
+  deleteConversation,
+  listConversations,
+  readConversation,
+  saveConversation,
+  type ConversationSummary,
+} from "@/lib/conversations";
 import { ChatThread, type Actions } from "@/components/chat-thread";
 import { OrderContext } from "@/components/order-context";
 import {
@@ -25,6 +34,7 @@ import {
 import {
   applyEvent,
   quoteInput,
+  recordPayment,
   selections,
   streamTurn,
   type Media,
@@ -39,13 +49,16 @@ const titles = {
   reset: "Reset demo?",
   receipt: "Bill details",
   servers: "MCP Servers",
-  context: "Group & Order Details",
+  context: "Group & order",
+  history: "Past chats",
 };
 type View = keyof typeof titles;
 type Draft = Omit<
   RequestBody,
   "requested_by_slug" | "idempotency_key" | "mode"
 >;
+const activeKey = (id: string) => "subsplit.active." + id;
+const historyError = "Chat history is unavailable in this browser.";
 const retryKey = (id: string) => "subsplit.retry." + id;
 const friends = Object.keys(names) as Slug[];
 function message(e: unknown) {
@@ -58,9 +71,14 @@ export default function Home() {
   const [room, update] = useState<RoomState | null>(null);
   const [servers, setServers] = useState<Server[]>([]);
   const [view, open] = useState<View | null>(null);
+  const [workspace, showWorkspace] = useState(false);
+  const [chats, setChats] = useState<ConversationSummary[]>([]);
+  const [historyWarning, warnHistory] = useState("");
+  const [restored, setRestored] = useState(false);
   const [bills, showBills] = useState(false);
   const [selected, select] = useState("");
   const [persona, switchTo] = useState<Slug>("you");
+  const [requestedPeople, setRequestedPeople] = useState<Slug[]>();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [retry, setRetry] = useState<RequestBody | null>(null);
   const [editing, dirty] = useState(false);
@@ -75,15 +93,22 @@ export default function Home() {
   const resume = !!retry || !!pending;
   const disabled = busy || !room || resume;
   const last = turns.at(-1);
-  const panel = last?.panel;
+  const panel = last?.error ? undefined : last?.panel;
+  // Keep the composer and order inspector on the same snapshot while pricing.
+  const visible =
+    last && !last.finished && !panel ? (turns.at(-2) ?? last) : last;
+  const visiblePanel = visible?.error
+    ? undefined
+    : visible !== last && visible?.panel && requestedPeople
+      ? { ...visible.panel, participants: requestedPeople, shares_paise: {} }
+      : visible?.panel;
   const followUp =
     last?.persona === persona && !last.error
       ? (panel?.follow_up ?? undefined)
       : undefined;
   const paid = last?.blocks.some((b) => b.type === "receipt_card");
-  const preview = last?.blocks.find(
-    (b) => b.type === "offer_comparison",
-  )?.preview;
+  const preview =
+    panel && last?.blocks.find((b) => b.type === "offer_comparison")?.preview;
   const custom = last?.blocks.find((b) => b.type === "split_editor")?.custom;
   const tx = room?.transactions.find((t) => t.id === selected);
   const unpaid = new Set(
@@ -101,13 +126,37 @@ export default function Home() {
     openRoom()
       .then(async (data) => {
         if (!active) return;
+        const id = data.room.id;
+        try {
+          const recent = await listConversations(id);
+          const previous = sessionStorage.getItem(activeKey(id));
+          const chat = previous
+            ? await readConversation(id, previous)
+            : undefined;
+          if (!active) return;
+          setChats(recent);
+          if (chat?.turns?.length) {
+            setTurns(chat.turns);
+            setRestored(true);
+            switchTo(chat.turns.at(-1)!.persona);
+            showWorkspace(true);
+          }
+        } catch {
+          if (!active) return;
+          warnHistory(historyError);
+        }
         update(data);
         const key = retryKey(data.room.id);
         const saved = sessionStorage.getItem(key);
         if (saved) {
-          const body: RequestBody = JSON.parse(saved);
+          let body: RequestBody | null = null;
+          try {
+            body = JSON.parse(saved);
+          } catch {
+            sessionStorage.removeItem(key);
+          }
           if (
-            body.mode === "checkout" &&
+            body?.mode === "checkout" &&
             !data.transactions.some(
               (t) =>
                 t.status === "PAID" &&
@@ -145,7 +194,10 @@ export default function Home() {
       setBusy(false);
     }
   }
-  function clear() {
+  function clear(toWorkspace = true) {
+    if (roomId) sessionStorage.removeItem(activeKey(roomId));
+    showWorkspace(toWorkspace);
+    setRestored(false);
     window.scrollTo({ top: 0, behavior: "instant" });
     setTurns([]);
     dirty(false);
@@ -153,7 +205,41 @@ export default function Home() {
     open(null);
     warn("");
   }
+  function chooseChat(id: string) {
+    if (!roomId || disabled) return;
+    if (turns[0]?.id === id) {
+      open(null);
+      return;
+    }
+    void action(async () => {
+      const chat = await readConversation(roomId, id).catch(() => null);
+      if (!chat?.turns.length) {
+        warnHistory("Couldn’t open this chat. It may have been deleted.");
+        return;
+      }
+      clear();
+      setTurns(chat.turns);
+      switchTo(chat.turns.at(-1)!.persona);
+      setRestored(true);
+      sessionStorage.setItem(activeKey(roomId), id);
+    });
+  }
+
+  function removeChat(id: string) {
+    if (!roomId || disabled) return;
+    void action(async () => {
+      try {
+        await deleteConversation(roomId, id);
+        setChats((all) => all.filter((chat) => chat.id !== id));
+        if (turns[0]?.id === id) clear();
+      } catch {
+        warnHistory("Couldn’t delete this chat. Try again.");
+      }
+    });
+  }
+
   function navigate(toBills: boolean) {
+    if (!toBills && room) showWorkspace(true);
     if (toBills) dirty(false);
     showBills(toBills);
     open(null);
@@ -188,7 +274,7 @@ export default function Home() {
     const checkout = body.mode === "checkout";
     const key = retryKey(roomId);
     const id = crypto.randomUUID();
-    const turn: Turn = {
+    let turn: Turn = {
       id,
       user: label,
       persona: body.requested_by_slug,
@@ -196,23 +282,41 @@ export default function Home() {
       reply: "",
       blocks: [],
     };
-    open(null);
+    open((current) => (current === "context" && !checkout ? "context" : null));
+    showWorkspace(true);
+    setRestored(false);
     showBills(false);
     if (!last) window.scrollTo({ top: 0, behavior: "instant" });
     dirty(false);
-    setTurns((all) => [...all, turn]);
-    const change = (updateTurn: (t: Turn) => Turn) =>
-      setTurns((all) => all.map((t) => (t.id === id ? updateTurn(t) : t)));
+    setRequestedPeople(body.participant_slugs);
+    const first = turns[0] ?? turn;
+    const summary = {
+      id: first.id,
+      title: first.user.replace(/\s+/g, " ").trim().slice(0, 120),
+      updatedAt: Date.now(),
+    };
+    setTurns([...turns, turn]);
+    const change = (updateTurn: (t: Turn) => Turn) => {
+      turn = updateTurn(turn);
+      setTurns([...turns, turn]);
+    };
     void action(async () => {
-      if (checkout) sessionStorage.setItem(key, JSON.stringify(body));
       let uncertain = checkout;
       let interrupted = false;
       try {
+        if (checkout) sessionStorage.setItem(key, JSON.stringify(body));
         const status = await streamTurn(
           roomId,
           body,
           (event) => {
             change((t) => applyEvent(t, event));
+            if (
+              event.kind === "ui_block" &&
+              event.data.type === "receipt_card"
+            ) {
+              const { result } = event.data;
+              update((old) => old && recordPayment(old, result));
+            }
             if (event.kind === "side_panel") {
               const { agents, balances } = event.data;
               update((old) => (old ? { ...old, agents, balances } : old));
@@ -224,6 +328,14 @@ export default function Home() {
       } catch (e) {
         interrupted = !(e instanceof ApiError) || e.status >= 500;
         change((t) => ({ ...t, error: message(e), finished: true }));
+      }
+      try {
+        await saveConversation(roomId, { ...summary, turns: [...turns, turn] });
+        setChats((all) => [summary, ...all.filter((c) => c.id !== first.id)]);
+        sessionStorage.setItem(activeKey(roomId), first.id);
+        warnHistory("");
+      } catch {
+        warnHistory("This chat couldn’t be saved on this device.");
       }
       if (!checkout) return;
       const snapshot = await api<RoomState>(path).catch(() => null);
@@ -345,6 +457,7 @@ export default function Home() {
   const actions: Actions = {
     busy: disabled,
     editing,
+    refresh: restored && preview ? reprice : undefined,
     dirty,
     group: () => open("group"),
     change: (merchant, item) => {
@@ -397,7 +510,7 @@ export default function Home() {
         );
     },
     checkout: () => {
-      if (!panel?.best_quote || !preview || paid || editing) return;
+      if (!panel?.best_quote || !preview || paid || editing || restored) return;
       send(
         {
           ...quoteInput(panel),
@@ -418,28 +531,46 @@ export default function Home() {
         ),
       ),
   };
-  const context = room && last && (
+  const history = room && (
+    <ChatHistory
+      chats={chats}
+      current={turns[0]?.id}
+      disabled={disabled}
+      saved={room.transactions.reduce(
+        (sum, t) => (t.status === "PAID" ? sum + t.discount_paise : sum),
+        0,
+      )}
+      start={() => clear()}
+      select={chooseChat}
+      remove={removeChat}
+      bills={() => navigate(true)}
+      warning={historyWarning}
+    />
+  );
+  const context = room && (
     <OrderContext
+      key={turns[0]?.id}
       room={room}
-      turn={last}
-      panel={panel ?? (!last.finished ? turns.at(-2)?.panel : undefined)}
+      turn={visible}
+      panel={visiblePanel}
+      servers={servers}
       actions={actions}
       patch={patch}
       toggle={toggle}
-      bills={() => navigate(true)}
     />
   );
   const composer = (
     <Composer
+      key={turns[0]?.id}
       disabled={disabled}
       busy={busy}
       send={submit}
       group={() => open(last ? "context" : "group")}
-      people={panel?.participants ?? friends}
+      people={visiblePanel?.participants ?? friends}
       followUp={!!followUp}
     />
   );
-  const landing = !bills && !last;
+  const landing = !bills && !workspace;
   function reconnectRoom() {
     warn("");
     reconnect((n) => n + 1);
@@ -466,6 +597,10 @@ export default function Home() {
           reset={() => open("reset")}
           bills={() => navigate(true)}
           chat={() => navigate(false)}
+          home={() => {
+            if (!busy && !resume) clear(false);
+          }}
+          history={landing && chats.length ? () => open("history") : undefined}
           servers={() => open("servers")}
           resume={disabled}
           connected={!!room}
@@ -499,7 +634,8 @@ export default function Home() {
             <section className="bills">
               <Bills
                 room={room}
-                split={clear}
+                split={() => clear()}
+                disabled={disabled}
                 group={actions.group}
                 select={(id) => {
                   select(id);
@@ -510,11 +646,18 @@ export default function Home() {
           ) : (
             !error && <LoaderCircle className="animate-spin mx-auto" />
           )
-        ) : last && room ? (
+        ) : workspace && room ? (
           <div className="workspace-grid">
-            <section className="conversation">
+            <aside className="history-rail" aria-label="Past chats">
+              {history}
+            </aside>
+            <section className="conversation" aria-label="Chat">
               <div className="thread-tools">
-                <button onClick={clear} disabled={busy}>
+                <button onClick={() => open("history")}>
+                  <History size={17} />
+                  Past chats
+                </button>
+                <button onClick={() => clear()} disabled={disabled}>
                   <SquarePen size={16} />
                   New chat
                 </button>
@@ -526,19 +669,41 @@ export default function Home() {
                   Group & order
                 </button>
               </div>
-              <ChatThread
-                turns={turns}
-                room={room}
-                servers={servers}
-                actions={actions}
-              />
+              {last ? (
+                <ChatThread
+                  turns={turns}
+                  room={room}
+                  servers={servers}
+                  actions={actions}
+                />
+              ) : (
+                <div className="chat-welcome">
+                  <div className="welcome-group" aria-hidden="true">
+                    {friends.map((slug) => (
+                      <Avatar key={slug} slug={slug} size={54} />
+                    ))}
+                  </div>
+                  <h1>What are we splitting?</h1>
+                  <p>Send a bill, upload a receipt or try an example.</p>
+                  <div>
+                    {examples.map((bill) => (
+                      <button
+                        key={bill.label}
+                        disabled={disabled}
+                        onClick={() => submit(bill.prompt)}
+                      >
+                        <span aria-hidden="true">{bill.icon}</span> {bill.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="compose-bottom">
                 {composer}
                 <small>Sandbox checkout · No real charges or bookings</small>
               </div>
             </section>
-            <aside className="side">
-              <h2>Group & Order Details</h2>
+            <aside className="side" aria-label="Group & order">
               {context}
             </aside>
           </div>
@@ -571,10 +736,11 @@ export default function Home() {
           title={titles[view]}
           key={view}
           close={() => open(null)}
-          locked={busy && view !== "context"}
+          locked={busy && view === "reset"}
           wide={view === "servers"}
         >
           {!room && !error && <LoaderCircle className="animate-spin mx-auto" />}
+          {view === "history" && history}
           {view === "context" && context}
           {room && view === "group" && (
             <Group
@@ -603,8 +769,8 @@ export default function Home() {
           {view === "reset" && room && (
             <>
               <p>
-                This permanently deletes all bills, balances and card settings
-                for {room.room.name}.
+                This permanently deletes chats on this device and all bills,
+                balances and card settings for {room.room.name}.
               </p>
               <div className="mt-5 flex gap-3">
                 <button
@@ -620,11 +786,15 @@ export default function Home() {
                   onClick={() =>
                     action(async () => {
                       const fresh = await resetRoom(room.room.id);
+                      await clearConversations(room.room.id).catch(() =>
+                        warnHistory(historyError),
+                      );
+                      setChats([]);
                       sessionStorage.removeItem(retryKey(room.room.id));
                       setRetry(null);
                       update(fresh);
                       switchTo("you");
-                      clear();
+                      clear(false);
                       setServers(
                         await api<Server[]>("/" + fresh.room.id + "/mcp"),
                       );

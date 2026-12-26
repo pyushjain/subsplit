@@ -106,13 +106,11 @@ export function AgentCard({
         <span className="grow">
           <span className="font-semibold">{agent.display_name}</span>
           <span className="block text-xs muted mt-0.5">
-            {status} ·{" "}
-            {share !== undefined
-              ? "AP2 " + price(mandate.max_auto_paise)
-              : language}
+            {status}
+            {share === undefined && " · " + language}
           </span>
         </span>
-        {share !== undefined && <strong>{share}</strong>}
+        {share && <strong>{share}</strong>}
         <ChevronDown size={18} className={open ? "rotate-180" : ""} />
       </button>
       {open && (

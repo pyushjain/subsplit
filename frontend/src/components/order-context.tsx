@@ -1,9 +1,15 @@
-import { ArrowUpRight, Minus, Plus, Settings2 } from "lucide-react";
+import { Minus, Plus, ReceiptText, Settings2, Tag } from "lucide-react";
 import { useState } from "react";
-import { names, price, type RoomState, type Slug } from "@/lib/subsplit";
-import { runnerUp, type Panel, type Turn } from "@/lib/chat";
+import {
+  names,
+  price,
+  type RoomState,
+  type Server,
+  type Slug,
+} from "@/lib/subsplit";
+import type { Panel, Turn } from "@/lib/chat";
 import { AgentCard } from "./agent-card";
-import { Checkout, type Actions } from "./chat-thread";
+import type { Actions } from "./chat-thread";
 
 export function OrderContext({
   room,
@@ -12,10 +18,10 @@ export function OrderContext({
   actions,
   toggle,
   patch,
-  bills,
+  servers,
 }: {
   room: RoomState;
-  turn: Turn;
+  turn?: Turn;
   panel?: Panel;
   actions: Actions;
   toggle: (slug: Slug) => void;
@@ -23,63 +29,66 @@ export function OrderContext({
     id: string,
     changes: Record<string, boolean | number>,
   ) => Promise<boolean>;
-  bills: () => void;
+  servers: Server[];
 }) {
   const [expanded, expand] = useState<Slug | null>(null);
   const people = panel?.participants ?? (Object.keys(names) as Slug[]);
-  const paid = turn.blocks.some((b) => b.type === "receipt_card");
-  const preview = turn.blocks.find(
-    (b) => b.type === "offer_comparison",
-  )?.preview;
+  const paid = turn?.blocks.some((b) => b.type === "receipt_card");
   const best = panel?.best_quote;
-  const other = best && preview && runnerUp(best, preview.comparisons);
-  const saved = room.transactions
-    .filter((t) => t.status === "PAID")
-    .reduce((sum, t) => sum + t.discount_paise, 0);
+  const stock = servers.find((s) => s.merchant === panel?.merchant)?.items;
+  const editable = !!panel && !paid;
   return (
     <div className="context">
-      <div className="card-head">
-        <h3>Who’s sharing</h3>
-        <button
-          onClick={actions.group}
-          className="muted flex gap-1 items-center"
-        >
-          <Settings2 size={15} />
-          Group settings
-        </button>
-      </div>
-      {room.agents.map((a) => {
-        const included = people.includes(a.slug);
-        const amount = panel?.shares_paise[a.slug];
-        return (
-          <div className="person" key={a.id}>
-            <input
-              type="checkbox"
-              aria-label={"Include " + a.display_name}
-              checked={included}
-              disabled={
-                actions.busy ||
-                paid ||
-                !panel ||
-                (included && people.length === 1)
-              }
-              onChange={() => toggle(a.slug)}
-            />
-            <AgentCard
-              agent={a}
-              open={expanded === a.slug}
-              toggle={() => expand(expanded === a.slug ? null : a.slug)}
-              share={amount === undefined ? "—" : price(amount)}
-              disabled={actions.busy}
-              patch={(changes) => patch(a.id, changes)}
-            />
+      <section className="group-panel">
+        <div className="card-head">
+          <div>
+            <h3>{room.room.name}</h3>
+            <p>
+              {people.length} {people.length === 1 ? "person" : "people"}{" "}
+              sharing
+            </p>
           </div>
-        );
-      })}
-      <div className="summary">
+          <button
+            onClick={actions.group}
+            className="icon-button"
+            aria-label="Group settings"
+            title="Group settings"
+          >
+            <Settings2 size={18} />
+          </button>
+        </div>
+        {room.agents.map((a) => {
+          const included = people.includes(a.slug);
+          const amount = panel?.shares_paise[a.slug];
+          return (
+            <div className="person" key={a.id}>
+              {editable && (
+                <input
+                  type="checkbox"
+                  aria-label={"Include " + a.display_name}
+                  checked={included}
+                  disabled={actions.busy || (included && people.length === 1)}
+                  onChange={() => toggle(a.slug)}
+                />
+              )}
+              <AgentCard
+                agent={a}
+                open={expanded === a.slug}
+                toggle={() => expand(expanded === a.slug ? null : a.slug)}
+                share={amount === undefined ? "" : price(amount)}
+                disabled={actions.busy}
+                patch={(changes) => patch(a.id, changes)}
+              />
+            </div>
+          );
+        })}
+      </section>
+      <section className="summary">
         <div className="card-head">
           <h3>{paid ? "Paid order" : "Order summary"}</h3>
-          <span className="capitalize">{panel?.merchant}</span>
+          {panel?.merchant && (
+            <span className="capitalize">{panel.merchant}</span>
+          )}
         </div>
         {panel?.cart.map((line) => {
           const adjust = (quantity: number) =>
@@ -88,6 +97,9 @@ export function OrderContext({
               quantity,
               seats: [],
             });
+          const limit = stock?.find(
+            (product) => product.sku === line.sku,
+          )?.stock;
           return (
             <div className="market-line" key={line.sku}>
               <span>
@@ -95,7 +107,7 @@ export function OrderContext({
                 <small>{line.detail}</small>
                 {!!line.seats.length && <b>{line.seats.join(" · ")}</b>}
               </span>
-              {!paid && !line.seats.length && (
+              {editable && panel.merchant && !line.seats.length && (
                 <div className="quantity">
                   <button
                     disabled={actions.busy}
@@ -105,7 +117,10 @@ export function OrderContext({
                     <Minus size={14} />
                   </button>
                   <button
-                    disabled={actions.busy}
+                    disabled={
+                      actions.busy ||
+                      (limit !== undefined && line.quantity >= limit)
+                    }
                     onClick={() => adjust(line.quantity + 1)}
                     aria-label={"Increase " + line.name}
                   >
@@ -122,42 +137,33 @@ export function OrderContext({
             {price(panel.gross_paise)}
           </div>
         ) : (
-          <p className="muted my-3">
-            {actions.busy
-              ? "Checking availability…"
-              : panel?.follow_up
-                ? "Reply in chat to continue."
-                : "Choose a listing to compare offers."}
+          <p className="empty-order">
+            <ReceiptText size={24} />
+            {turn?.error ??
+              (actions.busy
+                ? "Checking availability…"
+                : panel?.follow_up
+                  ? "Reply in chat to continue."
+                  : panel
+                    ? "Choose a listing to compare offers."
+                    : "Your order will appear here.")}
           </p>
         )}
         {best && (
           <>
             <div className="market-line text-green-800">
-              {best.coupon}
+              <span className="flex items-center gap-2">
+                <Tag size={14} /> {best.coupon}
+              </span>
               <span>−{price(best.discount_paise)}</span>
             </div>
-            <div className="market-line">
+            <div className="market-line total">
               <b>{paid ? "Paid" : "Total"}</b>
               <strong>{price(best.net_paise)}</strong>
             </div>
-            {other && best.net_paise < other.net_paise && (
-              <p className="text-green-800 mb-3">
-                {price(other.net_paise - best.net_paise)} less than{" "}
-                <span className="capitalize">{other.merchant}</span>
-              </p>
-            )}
-            {!paid && preview && <Checkout actions={actions} />}
           </>
         )}
-      </div>
-      <button onClick={bills} className="savings">
-        <span>
-          Saved together<strong>{price(saved)}</strong>
-        </span>
-        <span>
-          Bills <ArrowUpRight size={16} />
-        </span>
-      </button>
+      </section>
     </div>
   );
 }

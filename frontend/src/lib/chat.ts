@@ -110,7 +110,27 @@ export function applyEvent(turn: Turn, event: StreamEvent): Turn {
       return { ...turn, error: event.data.message };
     case "done":
       return { ...turn, finished: true };
+    default:
+      return turn;
   }
+}
+
+// The receipt is authoritative even if refreshing the room afterwards fails.
+export function recordPayment(room: RoomState, result: Result): RoomState {
+  const tx = result.transaction;
+  if (!tx || tx.status !== "PAID") return room;
+  return {
+    ...room,
+    transactions: [...room.transactions.filter((t) => t.id !== tx.id), tx],
+    splits: [
+      ...room.splits.filter((s) => s.transaction_id !== tx.id),
+      ...result.splits,
+    ],
+    agent_events: [
+      ...room.agent_events.filter((e) => e.transaction_id !== tx.id),
+      ...result.agent_events,
+    ],
+  };
 }
 
 export async function streamTurn(
@@ -140,7 +160,9 @@ export async function streamTurn(
     const problem = await res.json().catch(() => null);
     throw new ApiError(
       res.status,
-      problem?.detail || "Couldn’t start this turn.",
+      typeof problem?.detail === "string"
+        ? problem.detail
+        : "Couldn’t start this turn. Check your message and try again.",
     );
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();

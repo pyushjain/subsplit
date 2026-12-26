@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { names, price, type Line, type Slug } from "@/lib/subsplit";
 import type { Shares } from "@/lib/chat";
 import { Avatar } from "./common";
 
 function paise(value: string) {
-  if (!/^\d{1,8}(\.\d{0,2})?$/.test(value)) return NaN;
+  if (!/^(?:\d{1,8}(?:\.\d{0,2})?|\.\d{1,2})$/.test(value)) return NaN;
   const [whole, fraction = ""] = value.split(".");
   return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
 }
@@ -32,6 +32,12 @@ function itemized(
 }
 
 type Mode = "Even" | "Uneven" | "By item";
+type Draft = {
+  mode: Mode;
+  amounts: Record<string, string>;
+  owners: Slug[];
+};
+
 export function SplitEditor({
   shares,
   custom,
@@ -47,52 +53,72 @@ export function SplitEditor({
   apply: (shares?: Shares) => void;
   dirty: (editing: boolean) => void;
 }) {
-  const people = Object.keys(shares) as Slug[];
+  // The ledger awards any remaining paise in room order.
+  const people = (Object.keys(names) as Slug[]).filter((s) => s in shares);
   const net = Object.values(shares).reduce((sum, n) => sum + n, 0);
-  const [mode, setMode] = useState<Mode>(custom ? "Uneven" : "Even");
-  const [amounts, setAmounts] = useState(() =>
-    Object.fromEntries(
+  const statusId = useId();
+  const saved: Draft = {
+    mode: custom ? "Uneven" : "Even",
+    amounts: Object.fromEntries(
       people.map((s) => [s, ((shares[s] ?? 0) / 100).toFixed(2)]),
     ),
-  );
-  const [owners, assign] = useState(() =>
-    items.map((_, i) => people[i % people.length]),
-  );
-  const values: Shares =
-    mode === "By item"
-      ? itemized(items, owners, people, net)
-      : Object.fromEntries(
-          people.map((s, i) => [
-            s,
-            mode === "Even"
-              ? Math.floor(net / people.length) +
-                Number(i < net % people.length)
-              : paise(amounts[s]),
-          ]),
-        );
+    owners: items.map((_, i) => people[i % people.length]),
+  };
+  const [draft, setDraft] = useState(saved);
+  const { mode, amounts, owners } = draft;
+
+  function calculate(next: Draft) {
+    const values: Shares =
+      next.mode === "By item"
+        ? itemized(items, next.owners, people, net)
+        : Object.fromEntries(
+            people.map((s, i) => [
+              s,
+              next.mode === "Even"
+                ? Math.floor(net / people.length) +
+                  Number(i < net % people.length)
+                : paise(next.amounts[s]),
+            ]),
+          );
+    const changed =
+      (custom && next.mode === "Even") ||
+      people.some((s) => values[s] !== shares[s]);
+    return { values, changed };
+  }
+
+  function edit(next: Draft) {
+    setDraft(next);
+    dirty(calculate(next).changed);
+  }
+
+  const { values, changed } = calculate(draft);
   const remaining = net - Object.values(values).reduce((sum, n) => sum + n, 0);
   const options: Mode[] = items.length
     ? ["Even", "Uneven", "By item"]
     : ["Even", "Uneven"];
   return (
-    <section className="chat-card splits">
+    <section className="splits">
       <div className="card-head">
-        <h3>Split {price(net)}</h3>
-        <div className="market-tabs">
-          {options.map((option) => (
-            <button
-              key={option}
-              aria-pressed={mode === option}
-              disabled={busy}
-              onClick={() => {
-                setMode(option);
-                dirty(option !== "Even" || custom);
-              }}
-            >
-              {option}
-            </button>
-          ))}
-        </div>
+        <h3>
+          {people.length === 1
+            ? "Your share"
+            : `Split between ${people.length}`}
+        </h3>
+        {people.length > 1 && (
+          <div className="market-tabs" role="group" aria-label="Split method">
+            {options.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={mode === option}
+                disabled={busy}
+                onClick={() => edit({ ...draft, mode: option })}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {mode === "By item" && (
         <>
@@ -109,8 +135,7 @@ export function SplitEditor({
                 onChange={(e) => {
                   const next = owners.slice();
                   next[i] = e.target.value as Slug;
-                  assign(next);
-                  dirty(true);
+                  edit({ ...draft, owners: next });
                 }}
               >
                 {people.map((s) => (
@@ -128,18 +153,22 @@ export function SplitEditor({
           <label key={s}>
             <Avatar slug={s} size={25} />
             {names[s]}
-            {mode === "Uneven" ? (
-              <span>
+            {mode === "Uneven" && people.length > 1 ? (
+              <span className="share-input">
                 ₹
                 <input
                   aria-label={names[s] + " share in rupees"}
+                  aria-invalid={!Number.isFinite(values[s])}
+                  aria-describedby={changed ? statusId : undefined}
                   inputMode="decimal"
                   value={amounts[s]}
                   disabled={busy}
-                  onChange={(e) => {
-                    setAmounts({ ...amounts, [s]: e.target.value });
-                    dirty(true);
-                  }}
+                  onChange={(e) =>
+                    edit({
+                      ...draft,
+                      amounts: { ...amounts, [s]: e.target.value },
+                    })
+                  }
                 />
               </span>
             ) : (
@@ -148,28 +177,42 @@ export function SplitEditor({
           </label>
         ))}
       </div>
-      {mode !== "Even" || custom ? (
-        <div className="card-head mt-3">
+      {(changed || mode !== saved.mode) && (
+        <div className="card-head split-actions mt-3">
           <span
+            id={statusId}
             className={remaining === 0 ? "text-green-800" : "text-amber-800"}
             role="status"
           >
-            {!Number.isFinite(remaining)
-              ? "Enter rupees with up to two decimals."
-              : remaining === 0
-                ? "Total matches"
-                : price(Math.abs(remaining)) +
-                  (remaining > 0 ? " left to assign" : " over total")}
+            {!changed
+              ? "Shares unchanged"
+              : !Number.isFinite(remaining)
+                ? "Enter rupees with up to two decimals."
+                : remaining === 0
+                  ? "Total matches"
+                  : price(Math.abs(remaining)) +
+                    (remaining > 0 ? " left to assign" : " over total")}
           </span>
-          <button
-            className="pill compact secondary"
-            disabled={busy || remaining !== 0}
-            onClick={() => apply(mode === "Even" ? undefined : values)}
-          >
-            Apply split
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="pill compact"
+              disabled={busy}
+              onClick={() => edit(saved)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="pill compact secondary"
+              disabled={busy || !changed || remaining !== 0}
+              onClick={() => apply(mode === "Even" ? undefined : values)}
+            >
+              Apply split
+            </button>
+          </div>
         </div>
-      ) : null}
+      )}
     </section>
   );
 }
