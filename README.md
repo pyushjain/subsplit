@@ -27,9 +27,11 @@ After [local setup](#run-locally), choose **Try in chat** to preview the same re
 
 ![Biryani quote comparing Swiggy and Zomato with group shares and the order summary](docs/chat.png)
 
+- **Past chats** keeps completed conversations in this browser for the current room. Search by title in the sidebar, or choose **Past chats** on smaller screens. Select a conversation to continue it. Use **Refresh offers** on a saved quote to get current prices before checkout. Deleting a chat leaves its bills and repayments intact.
+- **Compare offers** opens the card and merchant breakdown. The split editor and checkout stay together in the quote.
 - **Follow-up questions** keep the current request in the chat. Try `Book two movie tickets`, then answer with just the title. For an existing bill, you can give the merchant and amount in separate replies. Use **New chat** to clear the draft.
 - **Agent Steps** shows live tool activity, timings and approval decisions. Open the merchant’s inline app to inspect its own offer or receipt.
-- **Group & Order Details** lets you change participants, card settings and quantities. On mobile use **Group & order**. A group size without names selects the requester first, then friends in room order.
+- The **group panel** lets you change participants, card settings and quantities. On mobile use **Group & order**. A group size without names selects the requester first, then friends in room order.
 - **Uneven** accepts rupee shares with up to two decimal places. **By item** assigns each basket line to a friend and distributes the discount proportionally. Choose **Apply split** to check the total before checkout.
 - **Profile → MCP Servers** on the home screen lists the five Streamable HTTP endpoints, health, tools and widgets. Copy an endpoint to connect an MCP client. Custom HTTPS servers are read-only. **Inventory** edits room stock while preserving paid and pending reservations.
 
@@ -53,7 +55,7 @@ Use **New chat** after the first split. On mobile, **My Group & Cards** and **My
 | Review a share | Set Arjun's limit to ₹400. Split ₹2,000 among all four. | Bobby can still pay. Arjun's ₹425 share needs review because it exceeds his limit. |
 | Rounding | In **Chat**, submit `Zomato ₹1,200.01 for You, Bobby, Priya`. | After ₹180 off, the shares are ₹340.01, ₹340 and ₹340. They add up to ₹1,020.01. |
 
-**Start fresh safely.** Use a separate browser profile to preserve a previous run. **Profile → Reset Demo** permanently deletes that group's bills, balances and card settings, then creates a new group. Only reset your own disposable demo.
+**Start fresh safely.** Use a separate browser profile to preserve a previous run. **Profile → Reset Demo** permanently deletes that group's bills, balances, card settings and chats saved in this browser, then creates a new group. Only reset your own disposable demo.
 
 ### What to do and what to avoid
 

@@ -21,12 +21,24 @@ For a different API host, copy [.env.example](.env.example) to `.env.local` and 
 
 - **Try demo.** The [walkthrough](src/components/landing-details.tsx) uses [example bills](src/lib/examples.ts) from a fresh sandbox room. It works without the API. Choosing **Try in chat** requests a new preview with current card settings. When chat is offline, the home shortcuts open the matching example instead.
 - **Rooms.** The [client](src/lib/subsplit.ts) stores the room ID under `subsplit.room_id` in local storage. Switching profiles changes the requester and spoken language within that room. Reloading reopens the room. Clearing browser storage loses the reference while the data remains in Supabase.
-- **Chat.** The [composer](src/components/composer.tsx) accepts text, voice and receipt uploads. The [SSE reader](src/lib/chat.ts) handles partial frames and the [conversation](src/components/chat-thread.tsx) renders steps, cards and sandboxed widgets. The thread lasts until a refresh or **New chat**. Bills remain in the room.
+- **Chat.** The [composer](src/components/composer.tsx) accepts text, voice and receipt uploads. The [SSE reader](src/lib/chat.ts) handles partial frames and the [conversation](src/components/chat-thread.tsx) renders steps, cards and sandboxed widgets.
+- **Past chats.** [IndexedDB](src/lib/conversations.ts) stores completed turns for the current room, including messages, quotes, receipts and follow-up context. Uploaded files, recordings and receipt audio are excluded. The active chat reopens on a same-tab refresh. **New chat** starts an empty thread. Search previous titles in the sidebar or open **Past chats** on mobile. Restored quotes require **Refresh offers** before checkout. Deleting a conversation keeps linked bills and balances. Clearing browser data removes local history.
 - **Inputs.** Upload accepts JPEG, PNG, WebP and PDF files up to 10 MiB. Try the [sample bill](../docs/sample-bill.pdf). Voice needs localhost or HTTPS, microphone permission and a browser with MediaRecorder support. Recording stops automatically after about 28 seconds.
 - **MCP Servers.** Open the profile menu on the home screen or use the header in a conversation. The [servers dialog](src/components/marketplace.tsx) manages inventory, hosted URLs and read-only remote connections. To open a catalog, type `Browse Blinkit` or another store name in chat. Only built-in widgets can request basket edits or checkout.
 - **Retries.** The [page](src/app/page.tsx) saves checkout inputs and a retry key in session storage. Voice and file uploads only preview orders. Check the resolved order before paying. Use **Retry same checkout** after an interruption.
 - **Receipts.** [Bill details](src/components/results.tsx) shows shares, explanations and the event trace. Audio belongs to a successful order response in the current thread. It is unavailable after a page refresh.
-- **Group settings.** [My Group & Cards](src/components/agent-card.tsx) controls card sharing, freezing, automatic approvals and the per-bill limit. **Reset Demo** deletes the room on the server and starts another one.
+- **Group settings.** [My Group & Cards](src/components/agent-card.tsx) controls card sharing, freezing, automatic approvals and the per-bill limit. **Reset Demo** deletes the room on the server, clears its local chats and starts another room.
+
+## Run the chat tests
+
+Start the frontend on `http://localhost:3000` with `npm run dev`. In another terminal in `frontend/`, run the following commands.
+
+```bash
+npx playwright install chromium
+npm run test:chat
+```
+
+The tests use isolated Chromium sessions and intercept room API calls with sample responses. They cover conversation history, quote refresh, split validation, phone layout and scrolling during replies.
 
 ## Check a production build
 
