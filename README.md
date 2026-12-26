@@ -1,22 +1,63 @@
-# SubSplit
+<h1 align="center">
+  <img src="frontend/public/media/social-preview.jpg" width="100%" alt="SubSplit — Split bills. Save together.">
+</h1>
 
-**[Try the live demo](https://subsplit-kappa.vercel.app/) · [Sample receipt](docs/sample-bill.pdf) · [Run locally](#run-locally) · [API guide](backend/README.md)**
+<p align="center">
+  <a href="https://subsplit-kappa.vercel.app/"><strong>Try the live demo ↗</strong></a> &nbsp; · &nbsp;
+  <a href="docs/sample-bill.pdf">Sample receipt</a> &nbsp; · &nbsp;
+  <a href="#run-locally">Run locally</a> &nbsp; · &nbsp;
+  <a href="backend/README.md">API guide</a>
+</p>
 
-[Sarvam AI Year-End Hackathon](https://www.sarvam.ai/year-end-hackathon) · Resolution 03 · **Save More Money**
+<p align="center">
+  <a href="https://www.sarvam.ai/year-end-hackathon">Sarvam AI Year-End Hackathon</a> · Resolution 03 · <strong>Save More Money</strong>
+</p>
 
-![SubSplit launch preview](docs/subsplit-preview.gif)
+## Who should pay?
 
-Four friends are about to split a ₹2,000 dinner. Paying with your own card would save ₹100. Bobby's card could save ₹300, but can his agent approve the whole payment? SubSplit checks the group's shared offers and spending limits **before checkout**, then splits the discounted total and tracks repayments.
+Four friends are about to split a ₹2,000 dinner. Paying with your own card would save ₹100. Bobby's card could save ₹300, but can his agent approve the whole payment?
+
+SubSplit checks the group's shared offers and spending limits **before checkout**, then splits the discounted total and tracks repayments.
+
+| ₹2,000 dinner | Card savings | Group pays | Each friend owes |
+| :--- | ---: | ---: | ---: |
+| Your card | ₹100 | ₹1,900 | ₹475 |
+| **Bobby’s card** | **₹300** | **₹1,700** | **₹425** |
 
 In this example, picking Bobby saves the group **an extra ₹200** over your card. Each friend owes ₹425 for dinner instead of ₹475.
 
+<p align="center">
+  <img src="docs/subsplit-preview.gif" width="480" alt="SubSplit launch preview">
+  <br>
+  <a href="frontend/public/media/subsplit-launch-16x9.mp4">Watch the full video with sound · 50 seconds</a>
+</p>
+
+> [!IMPORTANT]
 > **Sandbox only.** All profiles, catalogs, inventory, offers and checkouts are simulated. No money moves and no food is ordered. Use fictional details only. The live app can send text, audio and receipts to Sarvam.
+
+| Explore the app | Under the hood | Development |
+| :--- | :--- | :--- |
+| [Chat workspace](#try-the-chat-workspace) | [Sarvam AI](#where-sarvam-ai-is-used) | [Local setup](#run-locally) |
+| [Judge walkthrough](#judge-walkthrough) | [Bill lifecycle](#how-a-bill-moves-through-the-system) | [Verification](#verify-without-credentials) |
+| [Alternate outcomes](#try-a-different-outcome) | [API guide](backend/README.md) | [Troubleshooting](backend/README.md#troubleshooting) |
 
 ## Try the chat workspace
 
+### Browser demo
+
 Select **Try demo** for a three-step walkthrough. Choose a sample bill, compare card offers and mark a share as paid back. The walkthrough uses examples that run in the browser. It works without an API connection and leaves your room unchanged.
 
-After [local setup](#run-locally), choose **Try in chat** to preview the same request using your group's current cards and limits. You can also type a bill, pick a starter, record a voice order or attach a receipt. Type `Browse Blinkit` to open a catalog. Only **Checkout & Split** creates a sandbox bill. For an existing database, apply [marketplace.sql](supabase/marketplace.sql) first.
+### Live chat with your group
+
+After [local setup](#run-locally), choose **Try in chat** to preview the same request using your group's current cards and limits.
+
+You can also type a bill, pick a starter, record a voice order or attach a receipt. Type `Browse Blinkit` to open a catalog.
+
+Only **Checkout & Split** creates a sandbox bill. For an existing database, apply [marketplace.sql](supabase/marketplace.sql) first.
+
+![Biryani quote comparing Swiggy and Zomato with group shares and the order summary](docs/chat.png)
+
+### Prompts to try
 
 | Prompt or selection | Expected result |
 | --- | --- |
@@ -27,23 +68,39 @@ After [local setup](#run-locally), choose **Try in chat** to preview the same re
 | `Blinkit 2 chips and 1 salsa` | The receipt lists both products. Try adding beer or cigarettes to see the new room’s blocked categories. |
 | `Get an airport cab for all 4` | One fare covers all four friends. The SBI airport coupon takes ₹238 off ₹1,190. |
 
-![Biryani quote comparing Swiggy and Zomato with group shares and the order summary](docs/chat.png)
+<details>
+<summary><strong>Workspace controls and shortcuts</strong></summary>
+
+#### Conversations and quotes
 
 - **Past chats** keeps completed conversations in this browser for the current room. Search by title in the sidebar, or choose **Past chats** on smaller screens. Select a conversation to continue it. Use **Refresh offers** on a saved quote to get current prices before checkout. Deleting a chat leaves its bills and repayments intact.
 - **Compare offers** opens the card and merchant breakdown. The split editor and checkout stay together in the quote.
 - **Follow-up questions** keep the current request in the chat. Try `Book two movie tickets`, then answer with just the title. For an existing bill, you can give the merchant and amount in separate replies. Use **New chat** to clear the draft.
 - **Agent Steps** shows live tool activity, timings and approval decisions. Open the merchant’s inline app to inspect its own offer or receipt.
+
+#### Participants and shares
+
 - The **group panel** lets you change participants, card settings and quantities. On mobile use **Group & order**. A group size without names selects the requester first, then friends in room order.
 - **Uneven** accepts rupee shares with up to two decimal places. **By item** assigns each basket line to a friend and distributes the discount proportionally. Choose **Apply split** to check the total before checkout.
+
+#### Merchant servers and inventory
+
 - **Profile → MCP Servers** on the home screen lists the five Streamable HTTP endpoints, health, tools and widgets. Copy an endpoint to connect an MCP client. Custom HTTPS servers are read-only. **Inventory** edits room stock while preserving paid and pending reservations.
+
+</details>
 
 ## Judge walkthrough
 
-1. Open **Chat** in a fresh browser profile with the local app running. A new room starts with **Hyderabad Squad**. Stay on **You**.
-2. Enter `Zomato ₹2,000 for all 4`. Check the card comparison and four shares of ₹425. Choose **Checkout & Split**.
-3. Under local policy, **Bobby** pays **₹1,700** after a **₹300** discount. The receipt includes each friend’s review status. Live Prism decisions can vary. Choose **Review → Confirm** to accept a flagged share.
-4. Open **Agent Steps** for timing details. The saved bill’s **How we split this bill → Technical details** also shows four perk checks, the payer’s approval, sandbox checkout and four split checks.
-5. Open **Bills**. Under **Who owes what**, check the three ₹425 balances. Open the bill and choose **Settle → Mark paid back** next to Priya. Two balances remain and **Saved together** stays at ₹300.
+1. **Start a new room**<br>
+   Open **Chat** in a fresh browser profile with the local app running. A new room starts with **Hyderabad Squad**. Stay on **You**.
+2. **Compare the cards**<br>
+   Enter `Zomato ₹2,000 for all 4`. Check the card comparison and four shares of ₹425. Choose **Checkout & Split**.
+3. **Check approvals**<br>
+   Under local policy, **Bobby** pays **₹1,700** after a **₹300** discount. The receipt includes each friend’s review status. Live Prism decisions can vary. Choose **Review → Confirm** to accept a flagged share.
+4. **Inspect the trace**<br>
+   Open **Agent Steps** for timing details. The saved bill’s **How we split this bill → Technical details** also shows four perk checks, the payer’s approval, sandbox checkout and four split checks.
+5. **Record a repayment**<br>
+   Open **Bills**. Under **Who owes what**, check the three ₹425 balances. Open the bill and choose **Settle → Mark paid back** next to Priya. Two balances remain and **Saved together** stays at ₹300.
 
 ## Try a different outcome
 
@@ -57,7 +114,8 @@ Use **New chat** after the first split. On mobile, **My Group & Cards** and **My
 | Review a share | Set Arjun's limit to ₹400. Split ₹2,000 among all four. | Bobby can still pay. Arjun's ₹425 share needs review because it exceeds his limit. |
 | Rounding | In **Chat**, submit `Zomato ₹1,200.01 for You, Bobby, Priya`. | After ₹180 off, the shares are ₹340.01, ₹340 and ₹340. They add up to ₹1,020.01. |
 
-**Start fresh safely.** Use a separate browser profile to preserve a previous run. **Profile → Reset Demo** permanently deletes that group's bills, balances, card settings and chats saved in this browser, then creates a new group. Only reset your own disposable demo.
+> [!WARNING]
+> **Start fresh safely.** Use a separate browser profile to preserve a previous run. **Profile → Reset Demo** permanently deletes that group's bills, balances, card settings and chats saved in this browser, then creates a new group. Only reset your own disposable demo.
 
 ### What to do and what to avoid
 
@@ -79,20 +137,35 @@ The [Sarvam integration](backend/src/backend/services/sarvam.py) handles languag
 | **Mayura** · `mayura:v1` | Switch to **Bobby** for Hindi or **Priya** for Telugu before submitting a bill. | The spoken summary uses the requester's language, even when another friend pays. |
 | **Bulbul** · `bulbul:v4-flash` | Play the audio on the new receipt. **You** and **Arjun** use English and skip translation. | A WAV player appears when generation succeeds. Listen before refreshing or running another bill. |
 
-**Reading the trace.** A source of `sarvam-105b` or `prism` identifies a model result. `regex` means the explicit text parser ran, `local` means the local rules passed without Prism, and `ap2` means a hard rule blocked approval. Text and amount can still work during a service outage. Voice and receipt extraction require Sarvam. Audio is optional.
+### Reading the trace
+
+| Source | Meaning |
+| :--- | :--- |
+| `sarvam-105b` or `prism` | A model returned the result. |
+| `regex` | The explicit text parser ran. |
+| `local` | The local rules passed without Prism. |
+| `ap2` | A hard rule blocked approval. |
+
+Text and amount can still work during a service outage. Voice and receipt extraction require Sarvam. Audio is optional.
 
 ## How a bill moves through the system
 
-1. The [Next.js client](frontend/README.md) sends the bill to [FastAPI](backend/src/backend/api/routes/stream.py). Each submission carries a retry key.
-2. The [orchestrator](backend/src/backend/services/orchestrator.py) requests offers from matching enabled merchants in parallel and asks [four in-process agents](backend/src/backend/services/a2a.py) for shared perks. Agents expose offer metadata and remaining capacity. Card secrets stay in the [vault](backend/src/backend/services/vault.py).
-3. Candidates are tried from lowest to highest net price. Only an `AUTO_APPROVED` payer can reserve a payment. If everyone declines, the trace explains why and the ledger stays unchanged.
-4. The merchant issues a repeatable sandbox receipt. The API records the shares and decisions in [Supabase](supabase/schema.sql). Across bills, offsetting debts reduce the number of repayments.
+1. **Submit the bill**<br>
+   The [Next.js client](frontend/README.md) sends the bill to [FastAPI](backend/src/backend/api/routes/stream.py). Each submission carries a retry key.
+2. **Collect offers**<br>
+   The [orchestrator](backend/src/backend/services/orchestrator.py) requests offers from matching enabled merchants in parallel and asks [four in-process agents](backend/src/backend/services/a2a.py) for shared perks. Agents expose offer metadata and remaining capacity. Card secrets stay in the [vault](backend/src/backend/services/vault.py).
+3. **Approve a payer**<br>
+   Candidates are tried from lowest to highest net price. Only an `AUTO_APPROVED` payer can reserve a payment. If everyone declines, the trace explains why and the ledger stays unchanged.
+4. **Record the split**<br>
+   The merchant issues a repeatable sandbox receipt. The API records the shares and decisions in [Supabase](supabase/schema.sql). Across bills, offsetting debts reduce the number of repayments.
 
 See the [backend guide](backend/README.md) for the offer table, retry rules, JSON-RPC examples and merchant interface.
 
 ## Run locally
 
-Use Python 3.12+, uv, Node.js 22+ and npm. Keep `backend/` and `mcp/` side by side. The API mounts all five merchant servers in the same process.
+**Prerequisites** &nbsp; `Python 3.12+` · `uv` · `Node.js 22+` · `npm`
+
+Keep `backend/` and `mcp/` side by side. The API mounts all five merchant servers in the same process.
 
 ```bash
 git clone https://github.com/pyushjain/subsplit.git
@@ -101,7 +174,10 @@ cd subsplit
 
 ### 1. Prepare the API
 
-Use a private Supabase test project. Run [schema.sql](supabase/schema.sql) **once** in the SQL editor of an empty project. If the six tables already exist, run only [marketplace.sql](supabase/marketplace.sql). The script creates tables without access policies. Restrict table access to the backend service role before use.
+Use a private Supabase test project. Run [schema.sql](supabase/schema.sql) **once** in the SQL editor of an empty project. If the six tables already exist, run only [marketplace.sql](supabase/marketplace.sql).
+
+> [!IMPORTANT]
+> The script creates tables without access policies. Restrict table access to the backend service role before use.
 
 ```bash
 cd backend
@@ -109,6 +185,8 @@ uv sync --locked
 cp -n .env.example .env
 openssl rand -hex 32
 ```
+
+#### Environment variables
 
 Edit `backend/.env` using the [example](backend/.env.example). Keep secrets out of Git and the frontend.
 
@@ -119,6 +197,8 @@ Edit `backend/.env` using the [example](backend/.env.example). Keep secrets out 
 | `SARVAM_API_KEY` | Use a [Sarvam key](https://indus.sarvam.ai/) for the full demo. Leave blank to reproduce the local amount and text examples. |
 | `PUBLIC_API_URL` | API origin without `/api`. Defaults to `http://localhost:8000`. Set the public HTTPS origin on deployment for MCP links and host validation. |
 | `CORS_ORIGINS` and `API_PREFIX` | Defaults are `["http://localhost:3000"]` and `/api`. Keep the prefix for the web client. |
+
+#### Start the API
 
 In the same terminal, start one API worker.
 
@@ -136,7 +216,13 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000) and follow the [walkthrough](#judge-walkthrough). If the group won't load, check [API liveness](http://localhost:8000/healthz), the database settings and the allowed browser origin. The [stack check](http://localhost:8000/api/health/stack) calls both services and returns 503 without a working Sarvam key. See [troubleshooting](backend/README.md#troubleshooting).
+Open [localhost:3000](http://localhost:3000) and follow the [walkthrough](#judge-walkthrough).
+
+### Check the connection
+
+If the group won't load, check [API liveness](http://localhost:8000/healthz), the database settings and the allowed browser origin.
+
+The [stack check](http://localhost:8000/api/health/stack) calls both services and returns 503 without a working Sarvam key. See [troubleshooting](backend/README.md#troubleshooting).
 
 ## Verify without credentials
 
@@ -147,4 +233,10 @@ Run these from the repo root. The backend suite uses test doubles for Supabase a
 (cd frontend && npm run lint && npm run build)
 ```
 
+---
+
+**Optional live check**
+
 For a configured test project, the [live smoke test](backend/scripts/smoke.py) checks a paid split and an identical retry, then deletes its own room. See the [verification instructions](backend/README.md#verification) before running it.
+
+<p align="center"><a href="#who-should-pay">↑ Back to the overview</a></p>
