@@ -35,14 +35,33 @@ const quote = {
   discount_paise: 9980,
   net_paise: 39920,
 };
-function preview({ message, participant_slugs: participants = people }) {
-  const shares = Object.fromEntries(
+function preview({
+  message,
+  context,
+  participant_slugs: participants = people,
+}) {
+  let shares = Object.fromEntries(
     participants.map((s, i) => [
       s,
       Math.floor(quote.net_paise / participants.length) +
         Number(i < quote.net_paise % participants.length),
     ]),
   );
+  const split_plan =
+    context?.kind === "split"
+      ? {
+          basis: "percentage",
+          portions: [
+            { owners: ["you"], units: 6000, item: "" },
+            { owners: ["bobby"], units: 4000, item: "" },
+          ],
+          remaining: false,
+        }
+      : null;
+  if (split_plan) {
+    participants = ["you", "bobby"];
+    shares = { you: 23952, bobby: 15968 };
+  }
   const events = [
     [
       "side_panel",
@@ -50,6 +69,7 @@ function preview({ message, participant_slugs: participants = people }) {
         message,
         participants,
         shares_paise: shares,
+        split_plan,
         best_quote: quote,
         cart: [],
         merchant: quote.merchant,
@@ -65,7 +85,7 @@ function preview({ message, participant_slugs: participants = people }) {
         preview: { comparisons: [quote], unavailable: [] },
       },
     ],
-    ["ui_block", { type: "split_editor", shares, custom: false }],
+    ["ui_block", { type: "split_editor", shares, custom: !!split_plan }],
     ["assistant_delta", { text: "Split this with your group?" }],
     ["done", { status: "PREVIEW" }],
   ];
@@ -81,6 +101,7 @@ async function workspace(t, width, height) {
   });
   const errors = [];
   const modes = [];
+  const requests = [];
   page.on("pageerror", (e) => errors.push(e.message));
   t.after(async () => {
     await page.close();
@@ -96,6 +117,7 @@ async function workspace(t, width, height) {
     if (url.pathname.endsWith("/chat/stream")) {
       const body = request.postDataJSON();
       modes.push(body.mode);
+      requests.push(body);
       return route.fulfill({
         contentType: "text/event-stream",
         body: preview(body),
@@ -112,7 +134,7 @@ async function workspace(t, width, height) {
     await last.locator(".checkout:enabled").waitFor();
   };
   await page.goto(site);
-  return { page, button, modes, last, send };
+  return { page, button, modes, last, send, requests };
 }
 
 test("history survives reload, refreshes previous quotes and deletes only the chosen chat", async (t) => {
@@ -198,4 +220,28 @@ test("an incoming quote respects a reader who scrolled back", async (t) => {
   await button("Jump to latest").click();
   await button("Jump to latest").waitFor({ state: "hidden" });
   assert(await thread.evaluate((el) => el.scrollTop > 0));
+});
+
+test("chat corrections use the current quote and send exact shares only on confirmation", async (t) => {
+  const { page, button, last, send, requests } = await workspace(t, 1280, 720);
+  await send("Blinkit ₹499");
+  await send("I pay 60%, Bobby 40%");
+  await last.getByText("Percentages").waitFor();
+  assert.equal(requests[1].message, "Blinkit ₹499");
+  assert.equal(requests[1].context.instruction, "I pay 60%, Bobby 40%");
+  assert.equal(requests[1].mode, "preview");
+  await page.reload();
+  await button("Refresh offers").click();
+  await last.getByText("Percentages").waitFor();
+  assert.equal(requests[2].context.plan.basis, "percentage");
+  assert.equal(requests[2].custom_shares_paise, undefined);
+  const checkout = page.waitForRequest(
+    (req) =>
+      req.url().endsWith("/chat/stream") &&
+      req.postDataJSON().mode === "checkout",
+  );
+  await button("Checkout & Split").click();
+  const body = (await checkout).postDataJSON();
+  assert.deepEqual(body.custom_shares_paise, { you: 23952, bobby: 15968 });
+  assert.equal(body.context, undefined);
 });
