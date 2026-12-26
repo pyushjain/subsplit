@@ -4,6 +4,8 @@
 
 [Sarvam AI Year-End Hackathon](https://www.sarvam.ai/year-end-hackathon) · Resolution 03 · **Save More Money**
 
+![SubSplit launch preview](docs/subsplit-preview.gif)
+
 Four friends are about to split a ₹2,000 dinner. Paying with your own card would save ₹100. Bobby's card could save ₹300, but can his agent approve the whole payment? SubSplit checks the group's shared offers and spending limits **before checkout**, then splits the discounted total and tracks repayments.
 
 In this example, picking Bobby saves the group **an extra ₹200** over your card. Each friend owes ₹425 for dinner instead of ₹475.
