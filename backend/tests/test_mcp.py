@@ -2,7 +2,21 @@ import asyncio
 
 import pytest
 
+from backend.core.config import Settings
 from backend.services.mcp_client import CommerceError, StdioCommerce, commerce_for
+
+
+def test_public_mcp_origin(monkeypatch):
+    monkeypatch.delenv("PUBLIC_API_URL", raising=False)
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    assert Settings(_env_file=None).public_api_url == "http://localhost:8000"
+
+    render_url = "https://subsplit-test.onrender.com"
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", render_url)
+    assert Settings(_env_file=None).public_api_url == render_url
+
+    monkeypatch.setenv("PUBLIC_API_URL", "https://api.example.com")
+    assert Settings(_env_file=None).public_api_url == "https://api.example.com"
 
 
 def test_real_stdio_round_trip():

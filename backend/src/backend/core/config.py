@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,7 +14,11 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_service_key: str = ""
     vault_master_key: str = ""
-    public_api_url: str = "http://localhost:8000"
+    # Use the same trusted origin for MCP host validation and shareable links.
+    public_api_url: str = Field(
+        default="http://localhost:8000",
+        validation_alias=AliasChoices("public_api_url", "render_external_url"),
+    )
     mcp_local_bridge: str = ""
 
 
