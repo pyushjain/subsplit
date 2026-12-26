@@ -382,6 +382,33 @@ export default function Home() {
   }
   function submit(text: string, media?: Media) {
     if (panel && preview && !paid && !media) {
+      // Keep corrections scoped to this quote. A new purchase starts a fresh turn.
+      const allocation =
+        /%|₹|\b(?:percent|spent|owe|pays?|had|shared|ordered|got|ate|give|move|assign|remaining|rest|remainder)\b|\b(?:i|me|you|bobby|priya|arjun)\s*[:=]?\s*\d/i;
+      const newOrder =
+        /\b(?:order|book|buy|browse|zomato|swiggy|blinkit|district|travel|food)\b/i;
+      if (
+        last?.persona === persona &&
+        allocation.test(text) &&
+        !newOrder.test(text) &&
+        /\b(?:i|me|you|bobby|priya|arjun|remaining|rest|remainder)\b/i.test(
+          text,
+        )
+      ) {
+        send(
+          {
+            ...quoteInput(panel),
+            context: {
+              kind: "split",
+              plan: panel.split_plan ?? undefined,
+              instruction: text,
+            },
+          },
+          text,
+          "preview",
+        );
+        return;
+      }
       const subset = friends.filter((s) =>
         new RegExp("\\b" + s + "\\b", "i").test(text),
       );
@@ -420,7 +447,11 @@ export default function Home() {
       send(
         {
           ...quoteInput(panel),
-          custom_shares_paise: custom ? panel.shares_paise : undefined,
+          context: panel.split_plan
+            ? { kind: "split", plan: panel.split_plan }
+            : undefined,
+          custom_shares_paise:
+            custom && !panel.split_plan ? panel.shares_paise : undefined,
         },
         "Check offers again",
         "preview",
@@ -493,6 +524,10 @@ export default function Home() {
       send(
         {
           message: "Updated basket",
+          context:
+            current && item.quantity && panel.split_plan?.basis === "percentage"
+              ? { kind: "split", plan: panel.split_plan }
+              : undefined,
           active_merchant: panel.active_merchant === "best" ? "best" : merchant,
           cart: lines,
           participant_slugs: panel.participants,

@@ -415,6 +415,7 @@ function Cards({
             <SplitEditor
               shares={split.shares}
               custom={split.custom}
+              plan={panel.split_plan}
               items={panel.cart}
               busy={actions.busy}
               apply={actions.apply}

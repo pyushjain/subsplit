@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { names, price, type Line, type Slug } from "@/lib/subsplit";
-import type { Shares } from "@/lib/chat";
+import type { Shares, SplitPlan } from "@/lib/chat";
 import { Avatar } from "./common";
 
 function paise(value: string) {
@@ -41,6 +41,7 @@ type Draft = {
 export function SplitEditor({
   shares,
   custom,
+  plan,
   items,
   busy,
   apply,
@@ -48,6 +49,7 @@ export function SplitEditor({
 }: {
   shares: Shares;
   custom: boolean;
+  plan?: SplitPlan | null;
   items: Line[];
   busy: boolean;
   apply: (shares?: Shares) => void;
@@ -120,6 +122,38 @@ export function SplitEditor({
           </div>
         )}
       </div>
+      {plan && mode === saved.mode && !changed && (
+        <div className="my-3 text-sm">
+          <strong>
+            {plan.basis === "item"
+              ? "Shared items"
+              : plan.basis === "percentage"
+                ? "Percentages"
+                : "Before discounts"}
+          </strong>
+          <ul className="my-1">
+            {plan.portions.map(({ owners, item, units }, index) => (
+              <li key={index} className="flex flex-wrap justify-between gap-2">
+                <span>{owners.map((slug) => names[slug]).join(" + ")}</span>
+                <span>
+                  {plan.basis === "item"
+                    ? item
+                    : plan.basis === "percentage"
+                      ? units / 100 + "%"
+                      : price(units)}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {plan.remaining && (
+            <p>Remaining cost shared equally by the others.</p>
+          )}
+          <p className="muted text-xs">
+            Discounts are proportional. Edit final shares below or correct the
+            split in chat.
+          </p>
+        </div>
+      )}
       {mode === "By item" && (
         <>
           <p className="text-xs muted my-2">
