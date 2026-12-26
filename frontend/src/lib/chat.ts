@@ -12,8 +12,14 @@ import {
 } from "./subsplit";
 
 export type Shares = Partial<Record<Slug, number>>;
+export type SplitPlan = {
+  basis: "percentage" | "amount" | "item";
+  portions: { owners: Slug[]; units: number; item: string }[];
+  remaining: boolean;
+};
+
 type FollowUp = {
-  kind: "catalog" | "bill";
+  kind: "catalog" | "bill" | "split_bill";
   message: string;
   question: string;
   participants: Slug[];
@@ -31,10 +37,12 @@ export type RequestBody = {
   participant_slugs?: Slug[];
   custom_shares_paise?: Shares;
   max_net_paise?: number;
-  context?: FollowUp;
+  context?:
+    FollowUp | { kind: "split"; plan?: SplitPlan; instruction?: string };
 };
 export type Media = { kind: "voice" | "receipt"; file: File };
 export type Panel = Pick<RoomState, "agents" | "balances"> & {
+  split_plan?: SplitPlan | null;
   follow_up?: FollowUp | null;
   message: string;
   merchant: string | null;

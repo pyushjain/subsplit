@@ -621,3 +621,156 @@ def test_follow_up_keeps_request_details_across_merchants(
     assert final["cart"][0]["sku"] == sku
     assert final["cart"][0]["quantity"] == 2
     assert final["participants"] == ["you", "bobby"]
+
+
+def split_preview(api, room, message, **options):
+    return ask(api, room, message, **options)[1]
+
+
+def test_chat_named_expenses(api, room):
+    panel = split_preview(
+        api, room, "Zomato ₹2,000. I had ₹500, Bobby had ₹700 and Priya had ₹800"
+    )
+    assert panel["shares_paise"] == {"you": 42500, "bobby": 59500, "priya": 68000}
+
+
+def test_chat_shared_items(api, room):
+    panel = split_preview(
+        api,
+        room,
+        "Bobby had the burger, Priya had the pizza, Arjun and I shared the fries",
+    )
+    assert len(panel["cart"]) == 3
+    assert panel["shares_paise"]["you"] == pytest.approx(
+        panel["shares_paise"]["arjun"], abs=1
+    )
+
+
+def revise_split(api, room, panel, text):
+    return split_preview(
+        api,
+        room,
+        panel["message"],
+        mode="preview",
+        participant_slugs=panel["participants"],
+        active_merchant=panel["active_merchant"],
+        cart=[
+            {k: line[k] for k in ("sku", "quantity", "seats")} for line in panel["cart"]
+        ],
+        context={"kind": "split", "plan": panel["split_plan"], "instruction": text},
+    )
+
+
+def test_split_correction_and_checkout(api, room):
+    panel = split_preview(
+        api, room, "Zomato ₹2000. I'll pay 50%, Bobby 30% and Priya 20%"
+    )
+    assert panel["shares_paise"] == {"you": 85000, "bobby": 51000, "priya": 34000}
+    panel = revise_split(api, room, panel, "Actually I pay 60%, Bobby 20%, Priya 20%")
+    assert panel["shares_paise"] == {"you": 102000, "bobby": 34000, "priya": 34000}
+    body = {
+        "message": panel["message"],
+        "active_merchant": panel["active_merchant"],
+        "participant_slugs": panel["participants"],
+        "mode": "checkout",
+        "idempotency_key": "dutch",
+        "custom_shares_paise": panel["shares_paise"],
+        "max_net_paise": 170000,
+    }
+    for _ in range(2):
+        reply = events(api.post(room + "/chat/stream", json=body))
+        assert reply[-1][1]["status"] == "PAID"
+        assert [d for k, d in reply if k == "side_panel"][-1]["shares_paise"] == panel[
+            "shares_paise"
+        ]
+
+
+def test_item_correction(api, room):
+    panel = split_preview(
+        api,
+        room,
+        "Bobby ordered two burgers, Priya ordered a pizza, and Arjun and I shared the fries.",
+    )
+    assert panel["cart"][0]["quantity"] == 2
+    edited = revise_split(api, room, panel, "Actually give Bobby's burger to Priya")
+    assert "bobby" not in edited["shares_paise"]
+    assert edited["cart"] == panel["cart"]
+    assert edited["shares_paise"]["priya"] > panel["shares_paise"]["priya"]
+    assert revise_split(api, room, edited, "")["shares_paise"] == edited["shares_paise"]
+
+
+def test_named_follow_up(api, room):
+    draft = split_preview(api, room, "I spent ₹500, Bobby ₹700 and Priya ₹800.")
+    assert draft["follow_up"]
+    panel = split_preview(api, room, "Zomato", context=draft["follow_up"])
+    assert panel["shares_paise"] == {"you": 42500, "bobby": 59500, "priya": 68000}
+
+
+def test_named_remaining(api, room):
+    panel = split_preview(api, room, "Zomato ₹2000, Bobby 40%, split the rest equally")
+    assert panel["shares_paise"] == {
+        "you": 34000,
+        "bobby": 68000,
+        "priya": 34000,
+        "arjun": 34000,
+    }
+
+
+def test_split_clarifies_and_keeps_the_remainder(api, room):
+    draft = split_preview(api, room, "Zomato ₹2000, Bobby 40%")
+    assert not draft["best_quote"]
+    panel = split_preview(
+        api, room, "split the remaining amount equally", context=draft["follow_up"]
+    )
+    assert panel["shares_paise"] == {
+        "you": 34000,
+        "bobby": 68000,
+        "priya": 34000,
+        "arjun": 34000,
+    }
+
+
+def test_chat_dutch_reprice_after_freeze(api, room, squad):
+    panel = split_preview(api, room, "Zomato ₹2000, Bobby 60%, I'll pay 40%")
+    assert panel["shares_paise"] == {"you": 68000, "bobby": 102000}
+    bobby = next(a for a in squad.agents if a.slug == "bobby")
+    assert api.patch(
+        room + f"/agents/{bobby.id}/mandate", json={"frozen": True}
+    ).is_success
+    edited = revise_split(api, room, panel, "")
+    assert edited["shares_paise"] == {"you": 76000, "bobby": 114000}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Zomato ₹2000 Bobby 60%, Priya 50%",
+        "Zomato ₹2000 Bobby ₹1000, Priya 50%",
+        "Zomato ₹2000 Bobby 70%, Bobby 30%",
+        "Zomato ₹2000 Bobby ₹2000.001, Priya ₹100",
+    ],
+)
+def test_invalid_split_never_offers_checkout(api, room, text):
+    reply = events(api.post(room + "/chat/stream", json={"message": text}))
+    assert reply[-1][1]["status"] == "ERROR"
+    assert not blocks(reply)
+
+
+def test_named_sarvam_source_grounding(api, room, monkeypatch):
+    phrases = sarvam.SharePhrases(
+        phrases=[
+            sarvam.SharePhrase(clause="70% for Bobby", owner="bobby"),
+            sarvam.SharePhrase(clause="30% for me", owner="priya"),
+        ]
+    )
+    monkeypatch.setattr(sarvam, "share_phrases", lambda *_: phrases)
+    text = "Zomato ₹2000, 70% for Bobby, 30% for me"
+    panel = split_preview(api, room, text, requested_by_slug="priya")
+    assert panel["shares_paise"] == {"priya": 51000, "bobby": 119000}
+    phrases.phrases[0].clause = "60% for Bobby"
+    reply = events(
+        api.post(
+            room + "/chat/stream", json={"message": text, "requested_by_slug": "priya"}
+        )
+    )
+    assert reply[-1][1]["status"] == "ERROR"

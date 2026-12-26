@@ -57,6 +57,21 @@ Only **Checkout & Split** creates a sandbox bill. For an existing database, appl
 
 ![Biryani quote comparing Swiggy and Zomato with group shares and the order summary](docs/chat.png)
 
+### Split by what each person spent
+
+Tell chat who ordered what, or enter amounts or percentages. SubSplit applies the winning discount proportionally and shows each person’s final share before checkout. With no split instructions, the group shares the bill equally.
+
+| Try in chat | What to check |
+| :--- | :--- |
+| `Zomato ₹2,000. I had ₹500, Bobby had ₹700 and Priya had ₹800.` | With ₹300 off, the shares are ₹425, ₹595 and ₹680. |
+| `Zomato ₹2,000. I'll pay 50%, Bobby 30% and Priya 20%.` | Percentages apply to the discounted total. |
+| `Zomato ₹2,000. Bobby 40%, split the rest equally.` | Each of the other three friends covers 20%. |
+| `Bobby ordered two burgers, Priya ordered a pizza, and Arjun and I shared the fries.` | The catalog supplies the prices. Arjun and you share the fries equally. |
+
+To change the last example, reply **before checkout** with `Actually, give Bobby's burger to Priya`. The whole burger line moves to Priya. Name each catalog item once and list everyone sharing that line together. For a bill from outside the catalog, use amounts or percentages.
+
+**Refresh offers** recalculates the chat split against the new quote. To override it, edit the final rupee amounts in **Uneven** and choose **Apply split**. Review the shares before choosing **Checkout & Split**.
+
 ### Prompts to try
 
 | Prompt or selection | Expected result |

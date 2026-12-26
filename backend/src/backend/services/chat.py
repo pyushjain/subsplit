@@ -21,10 +21,11 @@ from backend.models.stream import (
     ReceiptCard,
     SeatSelector,
     SidePanel,
+    SplitEdit,
     SplitEditor,
     Widget,
 )
-from backend.services import dialogue, ledger, sarvam, shopping
+from backend.services import dialogue, dutch, ledger, sarvam, shopping
 from backend.services.mcp_client import CommerceError, registry
 from backend.services.orchestrator import Pipeline, Upload, offer_summary, room_lock
 from backend.services.progress import Progress
@@ -41,6 +42,7 @@ class Turn:
         self, db: Store, room: str, order: Order, send: Send, upload: Upload | None
     ):
         self.send = send
+        self.split_plan = None
         progress = Progress(lambda event: send("step", event))
         with progress.step("INTENT", "subsplit", "Load group & card settings"):
             self.pipeline = Pipeline(db, room, order, upload, None, progress)
@@ -67,6 +69,7 @@ class Turn:
             "side_panel",
             SidePanel(
                 message=pipe.prompt,
+                split_plan=self.split_plan,
                 participants=people,
                 merchant=None if merchant == "best" else merchant,
                 follow_up=follow_up,
@@ -143,11 +146,29 @@ class Turn:
 
     def preview(self, browse, context):
         pipe = self.pipeline
-        if browse and not pipe.order.items and pipe.order.custom_shares_paise is None:
+        if isinstance(context, SplitEdit):
+            self.split_plan = context.plan
+            if context.instruction:
+                plan, _ = dutch.parse(context.instruction, pipe.requester, context.plan)
+                if not plan:
+                    raise sarvam.InputError(
+                        "Name each share or item, for example Bobby 60% and Priya 40%."
+                    )
+                self.split_plan = plan
+                if not plan.remaining:
+                    pipe.order = pipe.order.model_copy(
+                        update={"participant_slugs": dutch.participants(plan)}
+                    )
+        elif browse and not pipe.order.items and pipe.order.custom_shares_paise is None:
             pipe.transcribe()
             if not pipe.upload and dialogue.BROWSE.search(pipe.prompt):
                 return self.browse()
-            if not pipe.upload and (draft := dialogue.prepare(pipe, context)):
+            draft = None
+            if not pipe.upload:
+                self.split_plan, draft = dutch.prepare(pipe, context)
+                if not draft and not self.split_plan:
+                    draft = dialogue.prepare(pipe, context)
+            if draft:
                 self.panel(
                     draft.participants, draft.merchant, [], {}, None, follow_up=draft
                 )
@@ -157,12 +178,26 @@ class Turn:
             preview = pipe.preview()
         except shopping.NoMatch:
             if (
-                not browse
+                self.split_plan
+                or not browse
                 or pipe.order.items
                 or pipe.order.custom_shares_paise is not None
             ):
                 raise
             return self.browse()
+        if self.split_plan and (
+            quote := next((c for c in preview.comparisons if not c.blocked), None)
+        ):
+            shares = dutch.shares(
+                self.split_plan,
+                preview.participants,
+                preview.items,
+                quote.gross_paise,
+                quote.net_paise,
+            )
+            preview = preview.model_copy(
+                update={"shares": shares, "custom_shares_paise": shares}
+            )
         best = self.proposal(preview)
         for item in preview.items:
             if item.seats:
@@ -254,7 +289,7 @@ def execute(
     mode: str,
     send: Send,
     upload: Upload | None = None,
-    context: FollowUp | None = None,
+    context: FollowUp | SplitEdit | None = None,
 ):
     status = "ERROR"
     try:
