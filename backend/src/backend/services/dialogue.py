@@ -9,7 +9,7 @@ from backend.services import sarvam, shopping
 from backend.services.mcp_client import CommerceError
 from backend.services.orchestrator import Pipeline, rupees
 
-MOVIE = re.compile(r"\b(?:movies?|films?|cinema|showtimes?)\b", re.IGNORECASE)
+MOVIE = re.compile(r"\b(?:movies?|films?|cinema|imax|4dx|showtimes?)\b", re.IGNORECASE)
 BROWSE = re.compile(r"^browse\b", re.IGNORECASE)
 TRIP = re.compile(r"\b(flight|hotel|bus)\b", re.IGNORECASE)
 NEW_REQUEST = re.compile(
@@ -168,6 +168,47 @@ def edition_question(variants, count):
     return question, available
 
 
+def catalog_limits(inventory, count):
+    labels = {
+        "food": "food delivery",
+        "grocery": "groceries",
+        "dining": "dining",
+        "movie": "movies",
+        "event": "events",
+        "flight": "flights",
+        "hotel": "hotels",
+        "cab": "cabs",
+        "bus": "buses",
+    }
+    group_size = count or 1
+    available = {
+        p["category"]
+        for p in inventory.values()
+        if p["stock"] >= (group_size if p["category"] in shopping.PER_PERSON else 1)
+    }
+    categories = ", ".join(label for key, label in labels.items() if key in available)
+    scope = f" Current catalog options include {categories}." if categories else ""
+    return (
+        "I can only help with group bills and items in the connected catalogs. "
+        "I couldn’t find a match for that request."
+        + scope
+        + " Would you like to browse the catalog or split a bill?"
+    )
+
+
+def unsupported_show(text, inventory):
+    constraints = re.findall(
+        r"\b(?:imax|4dx|3d|2d|dolby|screenx)\b", text, re.IGNORECASE
+    )
+    if city := re.search(r"\b(?:in|from)\s+([a-z]+)\b", text, re.IGNORECASE):
+        constraints.append(city[1])
+    return constraints and not any(
+        all(word.lower() in p["detail"].lower() for word in constraints)
+        for p in inventory.values()
+        if p["category"] in ("movie", "event")
+    )
+
+
 def missing_item(merchant, inventory, count, text):
     if merchant == "district":
         titles = list(
@@ -197,7 +238,7 @@ def missing_item(merchant, inventory, count, text):
         )
     if merchant == "blinkit":
         return "What groceries or snacks should I look for on Blinkit?"
-    return "I can compare group offers, plan a booking or split an existing bill. What do you have in mind?"
+    return catalog_limits(inventory, count)
 
 
 def prepare(pipe: Pipeline, previous: FollowUp | None) -> FollowUp | None:
@@ -296,6 +337,26 @@ def prepare(pipe: Pipeline, previous: FollowUp | None) -> FollowUp | None:
             options=[p["sku"] for p in products][:30],
         )
 
+    if (
+        named == "district" or (matched and matched["category"] == "movie")
+    ) and unsupported_show(text, inventory):
+        shows = list(
+            dict.fromkeys(
+                p["detail"]
+                for p in inventory.values()
+                if p["category"] == "movie" and p["stock"] >= (count or 1)
+            )
+        )
+        if shows:
+            return ask(
+                "That location or format isn’t listed in the connected catalogs. "
+                "Available movies have these show options: "
+                + " or ".join(shows[:2])
+                + ". Would you like to browse District?"
+            )
+        return ask(catalog_limits(inventory, count))
+    if plan and plan.action == "unsupported":
+        return ask(catalog_limits(inventory, count))
     if variants:
         return ask(*edition_question(variants, count))
     if plan and plan.action != "preview" and plan.reply and not choice:

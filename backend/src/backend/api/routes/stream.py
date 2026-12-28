@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 
 from backend.api.routes.rooms import Database, MediaOrder, upload
 from backend.models.schemas import Order
-from backend.models.stream import ChatTurn, FollowUp
+from backend.models.stream import ChatTurn, FollowUp, SplitEdit
 from backend.services.chat import execute
 
 router = APIRouter(prefix="/rooms/{room_id}", tags=["stream"])
@@ -54,6 +54,8 @@ def stream(db, room_id, order, mode, media=None, context=None):
 
 @router.post("/chat/stream")
 def chat(room_id: UUID, turn: ChatTurn, db: Database):
+    if isinstance(turn.context, SplitEdit) and turn.mode != "preview":
+        raise HTTPException(422, "Apply split instructions to a preview first.")
     order = Order.model_validate(turn.model_dump(exclude={"mode", "context"}))
     return stream(db, room_id, order, turn.mode, context=turn.context)
 

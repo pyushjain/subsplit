@@ -21,10 +21,28 @@ from backend.models.schemas import (
 )
 
 
+class Portion(Input):
+    owners: list[Slug] = Field(min_length=1, max_length=4)
+    units: Paise
+    item: str = Field(default="", max_length=120)
+
+
+class SplitPlan(Input):
+    basis: Literal["amount", "percentage", "item"]
+    portions: list[Portion] = Field(min_length=1, max_length=30)
+    remaining: bool = False
+
+
+class SplitEdit(Input):
+    kind: Literal["split"]
+    plan: SplitPlan | None = None
+    instruction: str = Field(default="", max_length=4000)
+
+
 class FollowUp(Input):
     """A short-lived draft, scoped to one conversation in the browser."""
 
-    kind: Literal["bill", "catalog"]
+    kind: Literal["bill", "catalog", "split_bill"]
     message: str = Field(min_length=1, max_length=4000)
     question: str = Field(max_length=600)
     participants: list[Slug] = Field(min_length=1, max_length=4)
@@ -45,10 +63,11 @@ class ChatTurn(Order):
     merchant: Merchant | Literal["best"] | None = Field(None, alias="active_merchant")
     items: list[Selection] = Field(default_factory=list, alias="cart", max_length=30)
     mode: Literal["chat", "preview", "checkout"] = "chat"
-    context: FollowUp | None = None
+    context: FollowUp | SplitEdit | None = None
 
 
 class SidePanel(BaseModel):
+    split_plan: SplitPlan | None = None
     message: str
     participants: list[Slug]
     cart: list[Line]
