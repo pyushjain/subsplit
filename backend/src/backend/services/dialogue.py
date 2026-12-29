@@ -340,21 +340,31 @@ def prepare(pipe: Pipeline, previous: FollowUp | None) -> FollowUp | None:
     if (
         named == "district" or (matched and matched["category"] == "movie")
     ) and unsupported_show(text, inventory):
-        shows = list(
-            dict.fromkeys(
-                p["detail"]
-                for p in inventory.values()
-                if p["category"] == "movie" and p["stock"] >= (count or 1)
-            )
-        )
+        title = variants[0] if variants else matched
+        shows = [
+            p
+            for p in inventory.values()
+            if title
+            and p["category"] == "movie"
+            and p["name"] == title["name"]
+            and p["stock"] >= (count or 1)
+        ]
+        named = "district"
         if shows:
-            return ask(
-                "That location or format isn’t listed in the connected catalogs. "
-                "Available movies have these show options: "
-                + " or ".join(shows[:2])
-                + ". Would you like to browse District?"
+            tickets = (
+                f"{count} ticket{'s' if count != 1 else ''}" if count else "tickets"
             )
-        return ask(catalog_limits(inventory, count))
+            edition = " without a part number" if variants else ""
+            return ask(
+                "I couldn’t find that location or format in the connected catalogs. "
+                f"District lists {title['name']}{edition}. "
+                f"Choose a different show for {tickets} or browse other movies.",
+                shows,
+            )
+        return ask(
+            "I couldn’t find a matching show in the connected catalogs. "
+            "Browse District for available movies or try another title."
+        )
     if plan and plan.action == "unsupported":
         return ask(catalog_limits(inventory, count))
     if variants:

@@ -1,6 +1,6 @@
 # SubSplit web app
 
-[Live demo](https://subsplit-kappa.vercel.app/) · [Judge walkthrough](../README.md#judge-walkthrough) · [Backend setup](../README.md#run-locally)
+[Live demo](https://subsplit-kappa.vercel.app/) · [Judge walkthrough](../README.md#judge-walkthrough) · [Backend setup](../backend/README.md)
 
 This Next.js app uses the App Router, TypeScript and Tailwind CSS. It serves the Geist font and [illustrations](public/) locally. The browser talks to the FastAPI server directly.
 
@@ -52,7 +52,7 @@ Stop the development server first if it uses the same port. Run the [walkthrough
 
 ## Landing art
 
-The [hero scene](src/components/hero-scene.tsx) uses the original [character artwork](public/hills.webp) as a shared SVG texture. Its outlines and animation pivots use the original 1774 × 887 coordinate system. The pause control freezes the characters and coins. Reduced motion disables the animations automatically.
+The [hero scene](src/components/hero-scene.tsx) uses the original [character artwork](public/hills.webp) as a shared SVG texture. Its outlines and animation pivots use the original 1774 × 887 coordinate system. Reduced motion disables the animations automatically.
 
 <details>
 <summary>Prompts for the two new WebP assets made with the built-in image generator</summary>

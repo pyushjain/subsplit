@@ -89,6 +89,22 @@ function preview({
     ["assistant_delta", { text: "Split this with your group?" }],
     ["done", { status: "PREVIEW" }],
   ];
+  if (message === "Dune IMAX in Chennai") {
+    const show = {
+      sku: "film-0-recliner", name: "Dune",
+      detail: "AMB Cinemas · 21:00 · Recliner", price_paise: 65000,
+    };
+    const question = "Choose another show.";
+    Object.assign(events[0][1], {
+      shows: [show], merchant: "district", best_quote: null, shares_paise: {},
+      gross_paise: 0,
+      follow_up: {
+        kind: "catalog", merchant: "district", message, question,
+        participants, quantity: 3, options: [show.sku],
+      },
+    });
+    events.splice(1, 3, ["assistant_delta", { text: question }]);
+  }
   return events
     .map(([kind, data]) => `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`)
     .join("");
@@ -244,4 +260,19 @@ test("chat corrections use the current quote and send exact shares only on confi
   const body = (await checkout).postDataJSON();
   assert.deepEqual(body.custom_shares_paise, { you: 23952, bobby: 15968 });
   assert.equal(body.context, undefined);
+});
+
+test("movie alternatives keep the draft on mobile", async (t) => {
+  const { page, button, requests, last } = await workspace(t, 375, 740);
+  await page.getByLabel("Message SubSplit").fill("Dune IMAX in Chennai");
+  await button("Send message").click();
+  await button("Browse District").waitFor();
+  const show = page.getByRole("button", { name: /21:00.*Recliner/ });
+  const bounds = await show.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 375);
+  await show.click();
+  await last.locator(".checkout:enabled").waitFor();
+  assert.equal(requests[1].message, "Recliner");
+  assert.equal(requests[1].context.quantity, 3);
+  assert.equal(await show.count(), 0);
 });

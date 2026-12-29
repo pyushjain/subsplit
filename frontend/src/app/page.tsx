@@ -486,6 +486,7 @@ export default function Home() {
       );
   }
   const actions: Actions = {
+    reply: followUp ? submit : undefined,
     busy: disabled,
     editing,
     refresh: restored && preview ? reprice : undefined,

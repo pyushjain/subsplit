@@ -1,8 +1,14 @@
 # SubSplit API
 
-[Judge walkthrough](../README.md#judge-walkthrough) · [Local setup](../README.md#run-locally) · [Interactive API reference](http://localhost:8000/docs)
+[Judge walkthrough](../README.md#judge-walkthrough) · [Interactive API reference](http://localhost:8000/docs)
 
 FastAPI coordinates four money agents, five sandbox merchants and a Supabase ledger. Run commands on this page from `backend/`. After configuring [.env.example](.env.example) as `.env`, start the development server with `uv run backend`. It listens on `127.0.0.1:8000`.
+
+## First launch
+
+Use Python 3.12+ and run `uv sync --locked` here. In a private Supabase test project, apply [schema.sql](../supabase/schema.sql) once and restrict table access to the backend service role. For an existing six-table installation, apply [marketplace.sql](../supabase/marketplace.sql) instead.
+
+Copy `.env.example` to `.env`. Set `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` and a stable `VAULT_MASTER_KEY` generated with `openssl rand -hex 32`. Add `SARVAM_API_KEY` for live model calls. Keep these values on the server. Run `uv run backend`, then follow the [web app guide](../frontend/README.md#start-the-app).
 
 ## Reproduce a split
 

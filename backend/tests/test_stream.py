@@ -806,3 +806,18 @@ def test_unsupported_response_uses_catalog_only(api, room, monkeypatch):
     _, panel, text = ask(api, room, "Book a private jet")
     assert "Invented" not in text and "flights" in text
     assert not panel["cart"]
+
+
+def test_unavailable_show_keeps_ticket_count(api, room):
+    _, panel, _ = ask(
+        api, room, "leave that book dune 3 imax tickets anywhere in chennai"
+    )
+    assert [show["sku"] for show in panel["shows"]] == [
+        "film-0-classic",
+        "film-0-recliner",
+    ]
+    assert not panel["cart"]
+    _, preview, _ = ask(api, room, "Recliner", panel["follow_up"])
+    assert preview["cart"][0]["quantity"] == 3
+    assert preview["cart"][0]["sku"] == "film-0-recliner"
+    assert preview["participants"] == panel["participants"]

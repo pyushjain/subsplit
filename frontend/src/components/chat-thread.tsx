@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
+  ChevronRight,
+  Film,
   Check,
   ChevronDown,
   CircleAlert,
@@ -34,6 +36,7 @@ import { BillDetails } from "./results";
 import { SplitEditor } from "./split-editor";
 
 export type Actions = {
+  reply?: (text: string) => void;
   busy: boolean;
   editing: boolean;
   dirty: (value: boolean) => void;
@@ -468,6 +471,54 @@ function Cards({
   );
 }
 
+function ShowChoices({ panel, actions }: { panel: Panel; actions: Actions }) {
+  const draft = panel.follow_up;
+  if (!actions.reply || draft?.kind !== "catalog" || draft.merchant !== "district")
+    return null;
+  const disabled = actions.busy || actions.editing;
+  const needsCount = !draft.quantity && panel.shows?.length === 1;
+  return (
+    <div className="show-choices">
+      {needsCount ? (
+        <div className="flex gap-2" role="group" aria-label="Ticket count">
+          {[1, 2, 3, 4].map((count) => (
+            <button
+              key={count}
+              disabled={disabled}
+              aria-label={count + (count === 1 ? " ticket" : " tickets")}
+              onClick={() => actions.reply?.(String(count))}
+            >
+              {count}
+            </button>
+          ))}
+        </div>
+      ) : panel.shows?.map((show) => {
+        const [venue, time, format] = show.detail.split(" · ");
+        if (!format) return null;
+        return (
+          <button
+            key={show.sku}
+            disabled={disabled}
+            onClick={() => actions.reply?.(format)}
+          >
+            <strong>{time}</strong>
+            <span>{venue}<small>{show.name} · {format}</small></span>
+            <span>{price(show.price_paise)}<small>per ticket</small></span>
+            <ChevronRight size={16} />
+          </button>
+        );
+      })}
+      <button
+        className="browse-shows"
+        disabled={disabled}
+        onClick={() => actions.reply?.("Browse District")}
+      >
+        <Film size={16} /> Browse District
+      </button>
+    </div>
+  );
+}
+
 export function ChatThread({
   turns,
   room,
@@ -547,6 +598,9 @@ export function ChatThread({
                     </span>
                   )}
                 </p>
+              )}
+              {turn === last && turn.finished && !turn.error && turn.panel && (
+                <ShowChoices panel={turn.panel} actions={actions} />
               )}
               {turn.error && <Alert>{turn.error}</Alert>}
               <Cards

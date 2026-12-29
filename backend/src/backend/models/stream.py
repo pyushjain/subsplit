@@ -66,7 +66,15 @@ class ChatTurn(Order):
     context: FollowUp | SplitEdit | None = None
 
 
+class ShowOption(BaseModel):
+    sku: str
+    name: str
+    detail: str
+    price_paise: Paise
+
+
 class SidePanel(BaseModel):
+    shows: list[ShowOption] = Field(default_factory=list)
     split_plan: SplitPlan | None = None
     message: str
     participants: list[Slug]

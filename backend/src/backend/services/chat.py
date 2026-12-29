@@ -65,6 +65,14 @@ class Turn:
             balances = ledger.balances(
                 transactions, splits, {a.id: a.slug for a in self.agents}
             )
+        district = (pipe.catalogs or {}).get("district")
+        shows = []
+        if follow_up and isinstance(district, dict):
+            shows = [
+                district[sku]
+                for sku in follow_up.options
+                if sku in district and district[sku]["category"] == "movie"
+            ]
         self.send(
             "side_panel",
             SidePanel(
@@ -73,6 +81,7 @@ class Turn:
                 participants=people,
                 merchant=None if merchant == "best" else merchant,
                 follow_up=follow_up,
+                shows=shows,
                 cart=cart,
                 active_merchant=next(
                     (

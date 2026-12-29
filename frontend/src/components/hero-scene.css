@@ -16,22 +16,6 @@
   width: clamp(100%, 73% + 490px, 111%);
   overflow: visible;
 }
-.motion-toggle {
-  position: absolute;
-  bottom: clamp(20px, 3vw, 38px);
-  right: clamp(20px, 3vw, 38px);
-  display: grid;
-  place-items: center;
-  color: #492614;
-  width: 36px;
-  height: 36px;
-  background: #ffffff91;
-  border-radius: 50%;
-  backdrop-filter: blur(12px);
-}
-.motion-toggle:hover {
-  background: #fff;
-}
 @media (min-aspect-ratio: 2/1) {
   .friends {
     height: clamp(100%, 50vw, 125%);
@@ -57,12 +41,6 @@
   }
   .foreground {
     display: none;
-  }
-  .motion-toggle {
-    width: 32px;
-    height: 32px;
-    bottom: 13px;
-    right: 16px;
   }
 }
 .sunny {
@@ -117,14 +95,6 @@
 .coin-small {
   transform-origin: 1314px 530px;
   animation-delay: -2.7s;
-}
-.scenery.paused * {
-  animation-play-state: paused;
-}
-@media (prefers-reduced-motion: reduce) {
-  .motion-toggle {
-    display: none;
-  }
 }
 @keyframes rock {
   0%,

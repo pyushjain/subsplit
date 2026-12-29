@@ -43,6 +43,7 @@ export type RequestBody = {
 export type Media = { kind: "voice" | "receipt"; file: File };
 export type Panel = Pick<RoomState, "agents" | "balances"> & {
   split_plan?: SplitPlan | null;
+  shows?: Pick<Product, "sku" | "name" | "detail" | "price_paise">[];
   follow_up?: FollowUp | null;
   message: string;
   merchant: string | null;
