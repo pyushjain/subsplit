@@ -301,6 +301,7 @@ export default function Home() {
       setTurns([...turns, turn]);
     };
     void action(async () => {
+      let paidReceipt = false;
       let uncertain = checkout;
       let interrupted = false;
       try {
@@ -315,6 +316,7 @@ export default function Home() {
               event.data.type === "receipt_card"
             ) {
               const { result } = event.data;
+              paidReceipt = checkout && result.transaction?.status === "PAID";
               update((old) => old && recordPayment(old, result));
             }
             if (event.kind === "side_panel") {
@@ -327,7 +329,19 @@ export default function Home() {
         uncertain = checkout && status === "ERROR";
       } catch (e) {
         interrupted = !(e instanceof ApiError) || e.status >= 500;
-        change((t) => ({ ...t, error: message(e), finished: true }));
+        if (!paidReceipt)
+          change((t) => ({ ...t, error: message(e), finished: true }));
+      }
+      // A paid receipt and its preceding balance panel commit the turn.
+      // Losing optional commentary must never invite another checkout.
+      if (paidReceipt) {
+        change((t) => ({ ...t, error: undefined, finished: true }));
+        setRetry(null);
+        sessionStorage.removeItem(key);
+        // Inventory refresh should not block settlement or overwrite a newer room.
+        void api<Server[]>(path + "/mcp")
+          .then((list) => setServers((old) => old === servers ? list : old))
+          .catch(() => {});
       }
       try {
         await saveConversation(roomId, { ...summary, turns: [...turns, turn] });
@@ -337,7 +351,7 @@ export default function Home() {
       } catch {
         warnHistory("This chat couldn’t be saved on this device.");
       }
-      if (!checkout) return;
+      if (!checkout || paidReceipt) return;
       const snapshot = await api<RoomState>(path).catch(() => null);
       if (snapshot) update(snapshot);
       const known = snapshot?.transactions.find(
